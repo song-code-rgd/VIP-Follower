@@ -1,0 +1,26 @@
+# Windows, local IDE settings and build artifacts
+.vs/
+.vscode/
+[Bb]in/
+[Oo]bj/
+*.exe
+*.dll
+*.pdb
+*.user
+*.suo
+*.zip
+*.tmp
+Thumbs.db
+Desktop.ini
+
+# Host configuration, logs and generated test output
+settings.dat*
+status.txt*
+*.log
+*.log.old
+*.new
+/test.png
+/web.png
+/soak/
+/reports-*/
+VIP-*.html

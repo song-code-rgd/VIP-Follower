@@ -1,0 +1,165 @@
+﻿using System;
+using System.Linq;
+using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using System.Drawing;
+namespace Vip {
+class Fake:IHost,IRoutes {
+    public bool used; public int failIp,failRoute; public uint newLease,routeLease;
+    public int writes,probes,adds,removes,fresh,routes;
+    public Snapshot s=new Snapshot();
+    public Row? current;
+    public Route? route;
+    public Fake(Settings c){s.Active=true;s.Cards.Add(new CardInfo{Id=c.Card,IP=c.Local,Bits=c.LocalBits,Up=true});}
+    public Snapshot Read(Settings c){return s;}
+    public Row? Get(Settings c){return current;}
+    public bool Occupied(Settings c){probes++;return used;}
+    public Row Add(Settings c){
+        writes++;adds++;
+        current=new Row{Luid=1,Stamp=100,Bits=(byte)c.Bits,Valid=(uint)c.Lease,Skip=1,Dad=4};return current.Value;
+    }
+    public void Renew(Row r,uint seconds){fresh++;writes++;if(failIp-->0)throw new Exception("IP temporarily busy");newLease=seconds;r.Valid=seconds;current=r;}
+    public void Remove(Row r){removes++;writes++;current=null;}
+    public Route? Read(ulong id,string gateway){return route;}
+    public void Add(ulong id,string gateway,uint seconds){routes++;routeLease=seconds;route=new Route{Luid=id,Metric=5000,Protocol=3,Valid=seconds};}
+    public void Delete(Route r){routes++;route=null;}
+    public void Refresh(Route r,uint seconds){routes++;if(failRoute-->0)throw new Exception("route temporarily busy");routeLease=seconds;}
+}
+class Tests {
+    static int passed;
+    static void Ok(bool val,string name){if(!val)throw new Exception("FAIL: "+name);Console.WriteLine("PASS "+name);passed++;}
+    static void Fail(Action op,string name){bool threw=false;try{op();}catch{threw=true;}Ok(threw,name);}
+    static Settings C(){return new Settings{Card=Guid.NewGuid().ToString(),Local="10.80.6.23",Trigger="172.20.8.200",Target="10.80.6.64",LocalBits=23,Bits=24,Live=true};}
+    static string Tick(Engine engine,long t){return engine.Tick(t,()=>false);}
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode)]static extern IntPtr CommandLineToArgvW(string args,out int count);
+    [DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr p);
+    static void Run(){
+        SwitchTests.Run(Ok);
+        string exe=@"C:\Program Files\VipFollower\VipFollower.exe";
+        int argc;
+        var argv=CommandLineToArgvW("sc.exe "+Setup.CreateCommand(exe),out argc);
+        try{ Ok(argc==9 && Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*4))=="\""+exe+"\" --service"
+            && Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*6))=="delayed-auto","service path quoting and start mode");}
+        finally{LocalFree(argv);}
+        var ca=C();var cb=Settings.Parse(ca.Pack());cb.Card=Guid.NewGuid().ToString();cb.Local="10.80.6.24";
+        var aHost=new Fake(ca);var bHost=new Fake(cb);
+        var aEngine=new Engine(ca,aHost,aHost);var bEngine=new Engine(cb,bHost,bHost);
+        bHost.s.Active=false;
+        foreach(var t in new[]{0,6000,9000}){Tick(aEngine,t);Tick(bEngine,t);}
+        Ok(aEngine.Owned&&!bEngine.Owned,"two-node startup");
+        aHost.s.Active=false;bHost.s.Active=true;
+        foreach(var t in new[]{11000,17000,20000}){Tick(aEngine,t);Tick(bEngine,t);}
+        Ok(!aEngine.Owned && bEngine.Owned && aHost.removes==1,"A to B");
+        var restarted=new Engine(cb,bHost,bHost);
+        Tick(restarted,22000);Tick(restarted,29000);Ok(!restarted.Owned && bHost.removes==0,"ignore residual address after process crash");
+        bHost.current=null;Tick(restarted,62000);Tick(restarted,68000);Ok(restarted.Owned,"reacquire after simulated expiry");
+        bHost.s.Active=false;aHost.s.Active=true;
+        foreach(var t in new[]{71000,77000,82000}){Tick(restarted,t);Tick(aEngine,t);}
+        Ok(aEngine.Owned && !restarted.Owned,"B to A");
+        for(long tick=83000;tick<3683000;tick+=1500){
+            Tick(aEngine,tick);
+            if(Follower.TryPublish(()=>{throw new System.IO.IOException("simulated status lock");}))throw new Exception("status failure not detected");
+        }
+        Ok(aEngine.Owned && aHost.adds==2 && aHost.fresh>300, "1 simulated hour with locked status file, no extra releases");
+        Ok(!Follower.TryPublish(()=>{throw new UnauthorizedAccessException();}) && Follower.TryPublish(()=>{}),"status access failure and recovery");
+        aEngine.Release();
+
+        var c=C();
+        Ok(Settings.Parse(c.Pack()).Pack()==c.Pack(),"config roundtrip");
+        Ok(Settings.Mask(23)=="255.255.254.0" && Settings.MaskBits("/24")==24 && Settings.MaskBits("255.255.255.192")==26,"custom mask");
+        Fail(()=>Settings.MaskBits("255.0.255.0"),"non-contiguous");
+        foreach(string ip in new[]{"127.0.0.1","169.254.1.1","224.0.0.1","10.80.6.0","10.80.6.255","10.80.6.23","10.80.9.1","10.80.6.256","10.0.1",""}){
+            var bad=C();bad.Target=ip;Fail(()=>bad.Check(),"reject "+ip);
+        }
+        c.Gateway="10.80.7.1";Fail(()=>c.Check(),"invalid gateway"); c.Gateway=c.Target;Fail(()=>c.Check(),"gateway equals VIP");
+        c=C();c.Bits=22;Fail(()=>c.Check(),"too broad");
+        c=C();c.Trigger=c.Target;Fail(()=>c.Check(),"VIP loop");
+        c=C();c.Live=false;c.Gateway="10.80.6.1";
+        Fake f=new Fake(c);Engine e=new Engine(c,f,f);Tick(e,0);Tick(e,9000);e.Release();Ok(f.writes==0&&f.routes==0&&f.probes==0,"preview never writes/probes");
+        c=C();f=new Fake(c);e=new Engine(c,f,f);
+        f.s.Active=false;Tick(e,0);Tick(e,8000);Ok(f.adds==0,"standby");
+        f.s.Active=true;Tick(e,9000);Tick(e,12000);Ok(f.adds==0,"startup hold");
+        Tick(e,15000);Tick(e,16500);Tick(e,26000);Ok(f.adds==1 && f.fresh==1 && f.routes==0,"acquire renew blank gateway");
+        f.s.Active=false;Tick(e,27000);e.Release();Ok(f.removes==1 && !e.Owned,"handover release idempotent");
+        f=new Fake(c);f.used=true;e=new Engine(c,f,f);Tick(e,0);Tick(e,5500);Ok(f.probes==1 && f.writes==0,"ARP conflict");
+        f=new Fake(c);e=new Engine(c,f,f);f.current=new Row{Stamp=5};Tick(e,0);Tick(e,9999);e.Release();Ok(f.writes==0,"foreign IP left alone");
+        f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);var r=f.current.Value;r.Stamp++;f.current=r;e.Release();Ok(f.removes==0,"externally replaced IP");
+        f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);r=f.current.Value;r.Dad=2;f.current=r;Tick(e,8000);Ok(f.removes==1,"DAD conflict cleanup");
+        f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);f.s.Cards[0].Up=false;Tick(e,7300);Ok(f.removes==1,"link loss");
+        f=new Fake(c);e=new Engine(c,f,f);f.s.Cards[0].Dhcp=true;Tick(e,0);Tick(e,6000);Ok(f.writes==0,"DHCP guard");
+        f=new Fake(c);e=new Engine(c,f,f);f.s.Cards[0].Id="replaced";Tick(e,0);Tick(e,6000);Ok(f.writes==0,"adapter GUID guard");
+        f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);int calls=0;e.Tick(6000,()=>++calls>1);Ok(f.adds==0,"stop while probing");
+        c.Gateway="10.80.6.1";f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);Tick(e,8000);Tick(e,19000);
+        Ok(f.routes==2 && f.route.HasValue,"gateway create renew");e.Release();Ok(f.routes==3&&!f.route.HasValue&&f.removes==1,"stop deletes own route and IP");
+        f=new Fake(c);f.route=new Route{Metric=10};e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);Tick(e,8000);e.Release();Ok(f.routes==0 && f.route.HasValue,"preserve existing route");
+        f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);Tick(e,8000);f.route=new Route{Metric=20};e.Release();Ok(f.routes==1 && f.route.HasValue,"externally modified route");
+        c=C();c.Lease=300;c.Interval=20;c.Gateway="10.80.6.1";
+        var restored=Settings.Parse(c.Pack());
+        Ok(restored.Lease==300 && restored.Interval==20,"lease 300/20 saved");
+        var legacy=Settings.Parse(string.Join("|",c.Pack().Split('|').Take(8)));
+        Ok(legacy.Lease==45 && legacy.Interval==10,"legacy 8 fields compatible");
+        c.Interval=101;Fail(()=>c.Check(),"invalid ratio");
+        c.Interval=1;Fail(()=>c.Check(),"short interval");
+        c.Interval=20;c.Lease=3601;Fail(()=>c.Check(),"oversized lease");
+        c.Lease=300;f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);Tick(e,7000);
+        Tick(e,25000);Ok(f.current.Value.Valid==300 && f.fresh==0 && f.routeLease==300,"IP and route obey custom lease and wait");
+        f.failIp=3;Tick(e,26000);Tick(e,26500);Ok(f.fresh==1 && e.Owned && f.removes==0,"retry backoff 1s");
+        Tick(e,27000);Tick(e,28500);Ok(f.fresh==2 && e.Owned,"retry backoff 2s");
+        Tick(e,29000);Tick(e,32500);Ok(f.fresh==3 && e.Owned,"retry backoff 4s");
+        Tick(e,33000);Ok(f.newLease==300 && f.fresh==4 && e.FailedRenewals==3 && e.Recovered==1 && f.removes==0,"renew succeeds without delete");
+        f.failRoute=1;Tick(e,53000);Ok(e.Owned && e.FailedRenewals==4 && f.newLease==300,"route renewal failure keeps VIP");
+        Tick(e,54000);Ok(e.Recovered==2 && f.removes==0 && f.routeLease==300,"route recovers");
+        f.failIp=8;Tick(e,73000);f.s.Active=false;Tick(e,73500);
+        Ok(!e.Owned && f.removes==1 && !f.route.HasValue,"retry cannot override handoff");
+        c=C();f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);f.failIp=1000;
+        for(int t=16000;t<=31000;t+=1000)Tick(e,t);
+        Ok(f.fresh==5 && e.Owned,"retry reaches 5s cap");
+        r=f.current.Value;r.Stamp++;f.current=r;Tick(e,32000);
+        Ok(!e.Owned && f.removes==0 && f.fresh==5,"retry must verify same address");
+        c=C();f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);f.failIp=10;Tick(e,16000);
+        f.current=null;Tick(e,18000);Ok(!e.Owned && f.removes==0 && f.adds==1,"expiry does not force takeover");
+        c=C();c.Lease=300;c.Interval=10;f=new Fake(c);e=new Engine(c,f,f);
+        for(long t=0;t<=86400000L;t+=1000){
+            if(f.current.HasValue){r=f.current.Value;r.Valid--;f.current=r.Valid==0?(Row?)null:r;}
+            if(t==100000L || t==53000000L)f.failIp=2;
+            Tick(e,t);
+        }
+        Ok(e.Owned && f.removes==0 && f.adds==1 && e.FailedRenewals==4 && e.Recovered==2 && f.fresh>8600,"24h simulated countdown and transient errors");
+        string file=System.IO.Path.Combine(Environment.CurrentDirectory,"rotation-"+Guid.NewGuid().ToString("N")+".log");
+        try{
+            for(int i=0;i<710;i++)App.AppendLog(file,i.ToString()+new string('测',1800));
+            Ok(new System.IO.FileInfo(file).Length<=524288 && new System.IO.FileInfo(file+".old").Length<=524288 &&
+            App.Read(file).Contains("709测") && !System.IO.File.Exists(file+".old.old"),"log rotation UTF8 byte cap and latest message");
+        }finally{System.IO.File.Delete(file);System.IO.File.Delete(file+".old");}
+        Ok(Marshal.SizeOf(typeof(Row))==80 && Marshal.SizeOf(typeof(Route))==104,"x64 structure sizes");
+        var snap=new WinHost().Read(null);int checkedRows=0,checkedRoutes=0;
+        foreach(var a in snap.Cards.Where(i=>i.Up)){
+            var row=WinHost.Lookup(a.Id,a.IP);
+            Ok(row.HasValue && row.Value.Bits==a.Bits && row.Value.Dad==4 && row.Value.Stamp!=0 && row.Value.Luid!=0,"native read-only IPv4 lookup");
+            if(checkedRows==0 && !snap.LocalIPs.Contains("192.0.2.251")){
+                Ok(!WinHost.Lookup(a.Id,"192.0.2.251").HasValue,"native missing IP - read only");
+                Ok(!new NativeRoutes().Read(row.Value.Luid,"192.0.2.251").HasValue,"native missing route - read only");
+            }
+            checkedRows++;
+            var nic=NetworkInterface.GetAllNetworkInterfaces().First(x=>x.Id==a.Id);
+            foreach(var gw in nic.GetIPProperties().GatewayAddresses.Where(x=>x.Address.GetAddressBytes().Length==4)){
+                var rt=new NativeRoutes().Read(row.Value.Luid,gw.Address.ToString());
+                Ok(rt.HasValue && rt.Value.Family==2 && rt.Value.NextFamily==2 && rt.Value.Bits==0 && rt.Value.Protocol>0,"native read-only gateway lookup");
+                checkedRoutes++;
+            }
+        }
+        Console.WriteLine("native rows "+checkedRows+" routes "+checkedRoutes);
+        Application.EnableVisualStyles();
+        using(var form=new PanelForm()){
+            form.StartPosition=FormStartPosition.Manual;form.ShowInTaskbar=false;form.Location=new Point(-30000,-30000);form.Opacity=0;form.Show();Application.DoEvents();
+            using(var b=new Bitmap(form.Width,form.Height)){
+                form.DrawToBitmap(b,new Rectangle(0,0,b.Width,b.Height));b.Save("test.png");
+            }
+            Ok(form.Controls.Count>4,"headless form construction");
+        }
+        Console.WriteLine(passed+" assertions passed");
+    }
+    [STAThread] public static int Main(){try{Run();return 0;}catch(Exception e){Console.WriteLine(e.ToString());return 1;}}
+}
+}
