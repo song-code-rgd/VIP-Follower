@@ -53,9 +53,9 @@ class Meter {
     public int Good, Bad, Renew, Replaced, Gaps;
     long stamp;
     uint last;
-    double previous=-1;
+    double previous;
     public void Record(double time,Info? item,bool http){
-        if(previous>=0 && time-previous>5)Gaps++;
+        if(time-previous>5)Gaps++;
         previous=time;
         if(item.HasValue){
             var r=item.Value;

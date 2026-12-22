@@ -219,7 +219,14 @@ public class Engine {
             return Reject(block ?? "待机 · 未在在线网卡检测到可用的跟随地址");
         }
         if(!C.Live)return s.LocalIPs.Contains(C.Target)?"模拟 · 客户地址在本机已存在，请核实占用":"模拟 · 符合接管条件，未改动网卡";
-        Row? current=host.Get(C);
+        Row? current;
+        try{current=host.Get(C);}
+        catch(Win32Exception ex){
+            // The trigger and adapter were confirmed above. A transient lookup
+            // cannot prove VIP ownership. Never write, delete or renew on this tick.
+            if(!Owned || (ex.NativeErrorCode!=1237 && ex.NativeErrorCode!=170 && ex.NativeErrorCode!=1460))throw;
+            return "地址读取暂时失败 · 下次检查重新核对归属（"+ex.NativeErrorCode+"）";
+        }
         if(Owned){
             if(!current.HasValue || !Same(current.Value)){
                 route.Drop(); stamp=0; since=-1; retry=now+15000;
@@ -266,7 +273,8 @@ public class Engine {
         Row added=host.Add(C);
         if(added.Stamp==0 || added.Skip!=1 || added.Bits!=C.Bits || added.Valid>C.Lease)
             throw new Exception("系统返回的地址属性不符合预期，请检查目标 IP");
-        failures=0;nextTry=0;stamp=added.Stamp; luid=added.Luid; created=renewed=now;
+        // The probe cooldown belongs to failed attempts, not to this successful lease.
+        retry=0;failures=0;nextTry=0;stamp=added.Stamp; luid=added.Luid; created=renewed=now;
         if(stop()){Release(); return "服务正在停止";}
         return "已申请挂载 · 等待系统验证";
     }

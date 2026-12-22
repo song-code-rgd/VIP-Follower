@@ -6,14 +6,17 @@ using System.Windows.Forms;
 using System.Drawing;
 namespace Vip {
 class Fake:IHost,IRoutes {
-    public bool used; public int failIp,failRoute; public uint newLease,routeLease;
+    public bool used; public int failIp,failRoute,readError; public uint newLease,routeLease;
     public int writes,probes,adds,removes,fresh,routes;
     public Snapshot s=new Snapshot();
     public Row? current;
     public Route? route;
     public Fake(Settings c){s.Active=true;s.Cards.Add(new CardInfo{Id=c.Card,IP=c.Local,Bits=c.LocalBits,Up=true});}
     public Snapshot Read(Settings c){return s;}
-    public Row? Get(Settings c){return current;}
+    public Row? Get(Settings c){
+        if(readError!=0){int code=readError;readError=0;throw new System.ComponentModel.Win32Exception(code);}
+        return current;
+    }
     public bool Occupied(Settings c){probes++;return used;}
     public Row Add(Settings c){
         writes++;adds++;
@@ -82,7 +85,25 @@ class Tests {
         f.s.Active=true;Tick(e,9000);Tick(e,12000);Ok(f.adds==0,"startup hold");
         Tick(e,15000);Tick(e,16500);Tick(e,26000);Ok(f.adds==1 && f.fresh==1 && f.routes==0,"acquire renew blank gateway");
         f.s.Active=false;Tick(e,27000);e.Release();Ok(f.removes==1 && !e.Owned,"handover release idempotent");
+        f=new Fake(c);e=new Engine(c,f,f);
+        Tick(e,0);Tick(e,5000);Tick(e,6000);
+        f.s.Active=false;Tick(e,7000);f.s.Active=true;Tick(e,8000);Tick(e,12999);
+        Ok(!e.Owned && f.probes==1,"fast failback still requires a fresh stability window");
+        Tick(e,13000);Ok(e.Owned && f.adds==2 && f.probes==2,"fast failback after 5s, fresh conflict check");
+        foreach(int code in new[]{1237,170,1460}){
+            f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,5000);Tick(e,6000);
+            f.readError=code;Tick(e,15000);
+            Ok(!e.Ready && e.Owned && f.removes==0 && f.fresh==0,"transient lookup skips writes "+code);
+            Tick(e,16000);Ok(e.Ready && f.fresh==1 && f.removes==0,"recover after address read "+code);
+        }
+        f.readError=1237;Tick(e,26000);f.s.Active=false;Tick(e,27000);
+        Ok(!e.Owned && f.removes==1 && f.fresh==1,"trigger loss during lookup retry releases owned address");
+        f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,5000);f.readError=1237;Tick(e,15000);
+        var external=f.current.Value;external.Stamp++;f.current=external;Tick(e,16000);
+        Ok(!e.Owned && f.removes==0 && f.fresh==0,"lookup recovery rechecks ownership");
         f=new Fake(c);f.used=true;e=new Engine(c,f,f);Tick(e,0);Tick(e,5500);Ok(f.probes==1 && f.writes==0,"ARP conflict");
+        f.used=false;Tick(e,20499);Ok(f.probes==1 && !e.Owned,"ARP conflict retains 15s cooldown");
+        Tick(e,20500);Ok(f.probes==2 && e.Owned,"retry after real ARP conflict");
         f=new Fake(c);e=new Engine(c,f,f);f.current=new Row{Stamp=5};Tick(e,0);Tick(e,9999);e.Release();Ok(f.writes==0,"foreign IP left alone");
         f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);var r=f.current.Value;r.Stamp++;f.current=r;e.Release();Ok(f.removes==0,"externally replaced IP");
         f=new Fake(c);e=new Engine(c,f,f);Tick(e,0);Tick(e,6000);r=f.current.Value;r.Dad=2;f.current=r;Tick(e,8000);Ok(f.removes==1,"DAD conflict cleanup");

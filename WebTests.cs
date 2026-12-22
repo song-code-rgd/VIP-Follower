@@ -40,7 +40,7 @@ class Test {
             for(int i=0;i<12;i++)if(!page.Check())throw new Exception("HTTP check failed");
             Expect(true,"12/12 loopback HTTP requests with endpoint verification");
         }
-        double time=0;var sim=new Audit(IPAddress.Parse("192.0.2.14"),1,500,()=>time);
+        double time=0;var sim=new Audit(IPAddress.Parse("192.0.2.14"),1,2000,()=>time);
         sim.Connected(false);
         for(int i=0;i<86400;i+=2){
             time=i;r.Seconds=(uint)(300-i%10);sim.Observe(r,true,"");sim.RoundTrip(0.4);
@@ -48,6 +48,30 @@ class Test {
         time=86400;sim.Freeze();string report=sim.Html(true);
         Expect(report.Contains("模拟时钟") && report.Contains("23 – 24 h") && report.Contains("24 小时本机采样未发现异常") && sim.Snapshot().Good==43200 && sim.Snapshot().Renew==8639,"24 hourly sections simulated, 43,200 HTTP samples");
         sim.Failure(true,"<bad>");Expect(sim.Html(true).Contains("&lt;bad&gt;") && sim.Snapshot().Drop==1,"HTML escaped event");
+        time=0;
+        var late=new Audit(IPAddress.Loopback,1,500,()=>time);
+        time=20;late.Observe(null,true,"");
+        Expect(late.Snapshot().Gap==1 && late.Html(true).Contains("检测到异常"),"startup sampling gap detected");
+        time=0;var boundary=new Audit(IPAddress.Loopback,1,500,()=>time);
+        time=5;boundary.Observe(null,true,"");time=10;boundary.Freeze();
+        Expect(boundary.Snapshot().Gap==0,"exactly five seconds is not a gap");
+        time=0;var sparse=new Audit(IPAddress.Loopback,1,500,()=>time);
+        sparse.Connected(false);
+        for(int i=0;i<86400;i+=2){
+            time=i;sparse.Observe(null,true,"");
+            if(i%3600==0)sparse.RoundTrip(0.1);
+        }
+        time=86400;sparse.Freeze();
+        Expect(sparse.Lines(true)[0].Contains("TCP 回包覆盖不足") && sparse.Html(true).Contains("TCP 样本不足"),"24 TCP pongs are insufficient for a whole day");
+        time=0;var dual=new Audit(IPAddress.Loopback,2,2000,()=>time);
+        dual.Connected(false);dual.Connected(false);
+        for(int i=0;i<86400;i+=2){
+            time=i;dual.Observe(null,true,"");if(i!=86398)dual.RoundTrip(0.2);
+        }
+        time=86400;
+        Expect(dual.Lines(true)[0].Contains("TCP 回包覆盖不足"),"low coverage in one hour accounts for concurrency");
+        dual.RoundTrip(0.2);dual.Freeze();
+        Expect(dual.Lines(true)[0].Contains("回环测试未发现异常"),"coverage threshold uses the configured interval");
         var ad=new Audit(IPAddress.Loopback,3,100);
         using(var stress=new Pressure(IPAddress.Loopback,ad)){
             System.Threading.Thread.Sleep(600);

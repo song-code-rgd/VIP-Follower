@@ -8,7 +8,7 @@ using System.Diagnostics;
 [assembly:System.Reflection.AssemblyTitle("VIP Web Check")]
 [assembly:System.Reflection.AssemblyProduct("VIP Follower")]
 [assembly:System.Reflection.AssemblyDescription("TCP 长连接与虚拟 IP 稳定性测试")]
-[assembly:System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.2.1.0")]
 namespace LocalCheck {
 sealed class Session:IDisposable {
     readonly ManualResetEvent stop=new ManualResetEvent(false);
@@ -93,7 +93,7 @@ class Window:Form {
     }
     void Launch(string s){try{Process.Start(new ProcessStartInfo(s){UseShellExecute=true});}catch(Exception ex){MessageBox.Show(ex.Message);}}
     public Window(){
-        Text="VIP Follower  1.2.0    /    稳定性测试";StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;
+        Text="VIP Follower  1.2.1    /    稳定性测试";StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;
         MaximizeBox=false;AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(756,604);BackColor=Color.White;Font=new Font("Microsoft YaHei UI",10);
         var head=new Panel{BackColor=ink};head.SetBounds(0,0,756,89);Controls.Add(head);
         Line(head,"24 小时稳定性测试",24,11,334,17,Color.White,true);

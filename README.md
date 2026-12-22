@@ -4,9 +4,9 @@
 
 *A Windows service that follows an existing floating IPv4 address and manages a second VIP on the active node. Includes address-change rollback, TCP and HTTP checks, and a 24-hour local stability report.*
 
-**v1.2.0 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
+**v1.2.1 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
 
-[下载 Windows 版](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.2.0) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
+[下载 Windows 版](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.2.1) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
 
 > **部署前请确认主备互斥。** 原热备系统负责主备选举、隔离旧主机和切换应用。VIP Follower 仅观察本机是否持有指定地址，无法解决双主或网络分区问题。当前版本尚未完成真实双机现场验收。
 
@@ -35,7 +35,7 @@
 
 ### 只想在一台电脑上试用
 
-下载并解压发布页的 `VipFollower-1.2.0-win-x64.zip`，双击 **VipWebCheck.exe**，选择 **127.0.0.1（回环演练）**，点 **开始测试**，再点 **打开测试网页**。无需安装服务、修改网卡或安装 Rose。回环演练只验证本机收发。
+下载并解压发布页的 `VipFollower-1.2.1-win-x64.zip`，双击 **VipWebCheck.exe**，选择 **127.0.0.1（回环演练）**，点 **开始测试**，再点 **打开测试网页**。无需安装服务、修改网卡或安装 Rose。回环演练只验证本机收发。
 
 若要验证实际 VIP，在隔离的单机测试环境用本机另一条已就绪的 IPv4 地址模拟跟随条件，另行预留一个空闲地址作为目标。主程序显示“已挂载”后，在测试器刷新并选中该 VIP。不要将固定触发地址的测试配置用于双机生产环境。
 
@@ -81,6 +81,8 @@ Test-NetConnection 10.30.8.100 -Port 8080
 测试器支持 1–32 路本机 TCP 长连接，逐条校验 256 字节回包，断开后尝试重连。HTTP 约每 2 秒检查一次。真实 VIP 模式还会观察地址重建和租期回升，按相邻采样估计续期次数。
 
 保持电脑唤醒、登录会话和测试窗口运行。每分钟更新同一份 HTML 报告，满 24 小时自动结束，提前停止会标记为部分结果。点击 **报告目录** 查看最近 7 份报告，默认保存在 `%LOCALAPPDATA%\VipFollower\Reports`。重要报告请另存。
+
+报告会检查首次采样、相邻两次采样和结束前是否有超过 5 秒的空档。每个完整小时还会按并发路数和发送间隔估算 TCP 理论回包数，实际回包不足一半时提示复测。这个门槛用于判断样本是否充足，不能用来推算丢包率。
 
 ## 从源码构建
 

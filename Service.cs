@@ -15,7 +15,7 @@ using System.Reflection;
 
 [assembly:AssemblyTitle("VIP Follower")]
 [assembly:AssemblyProduct("VIP Follower")]
-[assembly:AssemblyVersion("1.2.0.0")]
+[assembly:AssemblyVersion("1.2.1.0")]
 [assembly:AssemblyDescription("IPv4 虚拟地址跟随服务")]
 namespace Vip {
 static class App {
@@ -240,7 +240,7 @@ static class Setup {
             Sc("failure "+App.Name+" reset= 86400 actions= restart/5000/restart/15000/restart/30000");
             using(var k=Registry.LocalMachine.CreateSubKey(Uninstall)){
                 k.SetValue("DisplayName",App.Label);
-                k.SetValue("DisplayVersion","1.2.0");
+                k.SetValue("DisplayVersion","1.2.1");
                 k.SetValue("InstallLocation",App.Home);
                 k.SetValue("DisplayIcon",App.Exe);
                 k.SetValue("UninstallString","\""+App.Exe+"\" --remove");

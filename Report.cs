@@ -31,7 +31,7 @@ sealed class Audit {
     public readonly bool Loop;
     int active,peak;uint? valid;
     double? frozen;
-    double lastSample=-1;
+    double lastSample;
     public void Freeze(){lock(sync){frozen=Elapsed;if(Elapsed-lastSample>5){Current.Gap++;Event("结束前采样空档超过 5 秒");}}}
     public double Elapsed {get{lock(sync)return frozen??(simulated==null?watch.Elapsed.TotalSeconds:simulated());}}
     public Audit(IPAddress ip,int count,int delay,Func<double> fakeClock=null){
@@ -71,13 +71,17 @@ sealed class Audit {
             else{b.Bad++;Event("地址或 HTTP 检查失败  "+error);}
         }
     }
+    // A full hour should contain more than isolated successful echoes. Allow
+    // for scheduling and round-trip time without treating sparse data as a pass.
+    bool Sparse(Bucket b){return b.Pongs*Interval*2L<3600000L*Count;}
     string Verdict(Bucket a,double t,bool final){
         if(a.Issues)return "检测到异常，请查看分时统计和事件";
         if(a.Pongs==0 || peak<Count || a.Good==0)return "样本不足";
         if(!Loop && a.Renew==0)return "未观察到续期，暂无法判断";
         if(!final)return "采样中，暂未发现异常";
         if(t<86400)return "提前停止，仅有部分时段数据";
-        if(a.Good<40000 || hours.Any(h=>h.Pongs==0 || h.Good==0))return "采样覆盖不足，请复测";
+        if(hours.Any(Sparse))return "TCP 回包覆盖不足，请复测";
+        if(a.Good<40000 || hours.Any(h=>h.Good==0))return "采样覆盖不足，请复测";
         return Loop?"回环测试未发现异常，未验证虚拟 IP":"24 小时本机采样未发现异常";
     }
     public string[] Lines(bool final){
@@ -99,7 +103,7 @@ sealed class Audit {
             string state=simulated!=null?"模拟时钟 · 测试数据":!final?"进度快照 · 未完成":t<86400?"提前停止 · 不足 24 小时":"已运行满 24 小时";
             string type=Loop?"本机回环演练 · 未验证虚拟 IP":"本机虚拟 IP 测试";
             sb.Append(@"<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>VIP Follower | 稳定性报告</title>
-<style>body{background:#edf3f5;color:#193545;font:15px/1.6 'Microsoft YaHei',sans-serif;margin:0}main{max-width:1100px;margin:auto;padding:30px 4%;background:white}header{border-bottom:2px solid #128078;padding-bottom:18px}h1{font-size:27px;margin:6px 0}small,footer{color:#486275}strong{color:#006b61}section{display:flex;flex-wrap:wrap;gap:16px;margin:22px 0}section div{flex:1;min-width:140px;background:#f0f6f5;padding:12px}b{font-size:20px;display:block}table{font-size:13px;border-collapse:collapse;width:100%;white-space:nowrap}th,td{padding:6px;text-align:right;border-bottom:1px solid #dce6e9}th{background:#e1ecef}td:first-child,th:first-child{text-align:left}tr.bad{background:#fff0e1;color:#863309}h2{font-size:17px;margin:24px 0 8px}article{overflow-x:auto}p{margin:5px 0}li{font:13px/1.6 monospace}footer{border-top:1px solid #cdd;padding-top:12px;margin-top:25px;font-size:13px}@media print{main{padding:0}body{background:#fff}tr{break-inside:avoid}article{overflow:visible}}</style><main><header><small>VIP FOLLOWER　/　1.2.0　 ·　");
+<style>body{background:#edf3f5;color:#193545;font:15px/1.6 'Microsoft YaHei',sans-serif;margin:0}main{max-width:1100px;margin:auto;padding:30px 4%;background:white}header{border-bottom:2px solid #128078;padding-bottom:18px}h1{font-size:27px;margin:6px 0}small,footer{color:#486275}strong{color:#006b61}section{display:flex;flex-wrap:wrap;gap:16px;margin:22px 0}section div{flex:1;min-width:140px;background:#f0f6f5;padding:12px}b{font-size:20px;display:block}table{font-size:13px;border-collapse:collapse;width:100%;white-space:nowrap}th,td{padding:6px;text-align:right;border-bottom:1px solid #dce6e9}th{background:#e1ecef}td:first-child,th:first-child{text-align:left}tr.bad{background:#fff0e1;color:#863309}h2{font-size:17px;margin:24px 0 8px}article{overflow-x:auto}p{margin:5px 0}li{font:13px/1.6 monospace}footer{border-top:1px solid #cdd;padding-top:12px;margin-top:25px;font-size:13px}@media print{main{padding:0}body{background:#fff}tr{break-inside:avoid}article{overflow:visible}}</style><main><header><small>VIP FOLLOWER　/　1.2.1　 ·　");
             sb.Append(type+"　 ·　"+state+"</small><h1>"+Address+"　稳定性报告</h1><strong>"+Verdict(a,t,final)+"</strong>");
             sb.Append("<p>开始 "+start.ToString("yyyy-MM-dd HH:mm:ss")+"　 ·　生成 "+DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+"　 ·　经过 "+Time(t)+"</p>");
             sb.Append("<p>本机 TCP "+Count+" 路，每路往返后等待 "+Interval+" ms，每次 256 字节，逐字节校验。HTTP 约每 2 秒一次。</p></header>");
@@ -108,13 +112,14 @@ sealed class Audit {
             sb.Append("<h2>每小时统计</h2><article><table><thead><tr><th>经过时段</th><th>HTTP 成功</th><th>失败</th><th>续期</th><th>重建</th><th>空档</th><th>TCP 回包</th><th>建连失败</th><th>断开</th><th>重连</th><th>平均 ms</th><th>最大 ms</th></tr></thead><tbody>");
             for(int i=0;i<=Hour(t);i++){
                 var b=hours[i];
-                sb.Append("<tr"+(b.Issues?" class='bad'":"")+"><td>"+i+" – "+(i+1)+" h</td>");
+                bool sparse=t>=(i+1)*3600 && Sparse(b);
+                sb.Append("<tr"+(b.Issues||sparse?" class='bad'":"")+"><td>"+i+" – "+(i+1)+" h"+(sparse?" · TCP 样本不足":"")+"</td>");
                 foreach(object n in new object[]{b.Good,b.Bad,Loop?"—":b.Renew.ToString(),Loop?"—":b.Changed.ToString(),b.Gap,b.Pongs,b.Fail,b.Drop,b.Reopen,b.Mean,b.Max.ToString("0.000")})sb.Append("<td>"+n+"</td>");
                 sb.Append("</tr>");
             }
             sb.Append("</tbody></table></article><h2>最近异常（最多 60 条）</h2>");
             if(issues.Count==0)sb.Append("<p>无异常记录。</p>");else{sb.Append("<ul>");foreach(var e in issues)sb.Append("<li>"+E(e)+"</li>");sb.Append("</ul>");}
-            sb.Append("<footer>本机收发，无法验证异机访问、交换机、业务接口或双机接管。HTTP 失败含地址不可用，空档指相邻检查超过 5 秒。续期按有效期读数回升估算，可能漏计。断开后自动重连。每小时按测试开始时间划分，最后一行可能不足一小时。时间为本机时间。</footer></main></html>");
+            sb.Append("<footer>本机收发，无法验证异机访问、交换机、业务接口或双机接管。HTTP 失败含地址不可用，空档包括首次、相邻检查及结束前超过 5 秒的等待。每个完整小时的 TCP 回包数低于按并发数和间隔估算的 50% 时，标为样本不足。续期按有效期读数回升估算，可能漏计。断开后自动重连。每小时按测试开始时间划分，最后一行可能不足一小时。时间为本机时间。</footer></main></html>");
             return sb.ToString();
         }
     }

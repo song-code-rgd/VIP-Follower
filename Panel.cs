@@ -75,7 +75,7 @@ public class PanelForm:Form {
         remove=Btn(this,"卸载服务",22,605,125,45,false,Remove);remove.ForeColor=Color.FromArgb(156,59,54);
         logs=Btn(this,"运行日志",159,605,125,45,false,Logs);
         apply=Btn(this,"安装并预览",454,605,260,45,true,Apply);
-        TextAt(this,"1.2.0    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
+        TextAt(this,"1.2.1    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
         FormClosing+=delegate(object sender,FormClosingEventArgs a){if(busy)a.Cancel=true;};
         exists=Setup.Installed();TryLoad(false);Buttons();UpdateStatus();
         clock.Interval=2500; clock.Tick+=delegate{if(!busy)UpdateStatus();};clock.Start();

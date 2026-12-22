@@ -1,4 +1,4 @@
-VIP Follower 1.2.0    Windows x64    服务控制与自动回滚
+VIP Follower 1.2.1    Windows x64    服务控制与自动回滚
 
 先读
 首次使用可先点击“安装并预览”。程序采用 Windows 服务，默认延迟自动启动。
