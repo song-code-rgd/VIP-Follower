@@ -2,11 +2,11 @@
 
 在 Windows 双机热备环境中，让第二张网卡的虚拟 IPv4 地址跟随已有的活动地址切换。适合业务系统与上游接口分属两个网段、双方都需要固定访问地址的场景。
 
-*A Windows service that follows an existing floating IPv4 address and manages a second VIP on the active node. Includes address-change rollback, TCP and HTTP checks, and a 24-hour local stability report.*
+*A Windows service that follows an existing floating IPv4 address and manages a second VIP on the active node. Includes an optional source-bound TCP relay, service health monitoring, address-change rollback, TCP and HTTP checks, and a 24-hour local stability report.*
 
-**v1.2.1 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
+**v1.3.0 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
 
-[下载 Windows 版](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.2.1) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
+[下载 Windows 版](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.3.0) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
 
 > **部署前请确认主备互斥。** 原热备系统负责主备选举、隔离旧主机和切换应用。VIP Follower 仅观察本机是否持有指定地址，无法解决双主或网络分区问题。当前版本尚未完成真实双机现场验收。
 
@@ -35,7 +35,7 @@
 
 ### 只想在一台电脑上试用
 
-下载并解压发布页的 `VipFollower-1.2.1-win-x64.zip`，双击 **VipWebCheck.exe**，选择 **127.0.0.1（回环演练）**，点 **开始测试**，再点 **打开测试网页**。无需安装服务、修改网卡或安装 Rose。回环演练只验证本机收发。
+下载并解压发布页的 `VipFollower-1.3.0-win-x64.zip`，双击 **VipWebCheck.exe**，选择 **127.0.0.1（回环演练）**，点 **开始测试**，再点 **打开测试网页**。无需安装服务、修改网卡或安装 Rose。回环演练只验证本机收发。
 
 若要验证实际 VIP，在隔离的单机测试环境用本机另一条已就绪的 IPv4 地址模拟跟随条件，另行预留一个空闲地址作为目标。主程序显示“已挂载”后，在测试器刷新并选中该 VIP。不要将固定触发地址的测试配置用于双机生产环境。
 
@@ -59,6 +59,31 @@ Test-NetConnection 10.30.8.100 -Port 8080
 
 任意时刻应只有一个节点持有状态为 `Preferred` 的目标 VIP。若端口不通，检查应用监听地址、主机名、证书、防火墙入站规则和回程路由。工具不会自动配置 Web 服务或防火墙。
 
+## WMS 主动调用客户接口
+
+**默认关闭。** 只需要客户访问本机网页时，保持关闭即可。若客户要求固定来源 IP，可在两台服务器分别打开 **出站代理**，勾选 **使用虚拟 IP 主动连接客户接口**。WMS 与代理需在同一台主机，支持单独修改接口地址。
+
+例如客户接口为 `http://10.30.8.200:8080/api/orders`，添加一条规则并保存。
+
+```text
+18080 10.30.8.200 8080
+```
+
+把 WMS 对应接口配置为 `http://127.0.0.1:18080/api/orders`。代理显式绑定当前 VIP 建立到客户的 TCP 连接。用客户的只读测试接口核对两次切换后的实际来源，示例预期为 `10.30.8.100`。原有直连请求继续由系统选源，代理不修改其他 IP 的设置、DNS、默认路由或防火墙。
+
+![默认关闭的出站代理和规则填写格式](docs/proxy.png)
+
+- 首次启用会注册独立的 `VipFollowerProxy` 服务并延迟自启。本机任意进程都能访问监听端口，接口仍需鉴权。
+- 预览、备机、VIP 丢失或跟随服务失去有效状态时，拒绝转发。切换期间应用需要重连。关闭前先恢复 WMS 的原目标地址。
+- 只支持 TCP 和固定 IPv4 目标。代理保留原始报文。HTTPS、依赖 Host 的服务或签名接口需先验证域名、证书和签名，不要关闭证书验证。
+- 详细限制、压测方式和验收清单见[出站代理与运行健康](docs/出站代理与运行健康.txt)。
+
+## 运行健康
+
+点击 **运行健康** 查看主服务和代理的运行时间、CPU、内存、线程、句柄及维护数据。两个服务各有监测线程，主循环停滞 60 秒时触发进程退出，由 Windows 服务恢复策略尝试重启。状态通过本机共享内存更新，状态变化时或约每 5 分钟覆盖一次磁盘快照。
+
+保存最近 5 份不同的已确认主配置。启动校验失败时，匹配上次保存记录的备份可恢复正式运行，只有其他旧备份时恢复为预览。旧版本请先记录配置，按照[升级步骤](docs/升级与测试.txt)在维护时段逐台卸载并重装。
+
 ## 配置和维护
 
 | 操作 | 行为 |
@@ -67,7 +92,7 @@ Test-NetConnection 10.30.8.100 -Port 8080
 | 更换虚拟 IP | 直接点 **保存并启用跟随**。正式模式下换址会先验证新地址，再释放原地址 |
 | 换址失败 | 新地址冲突、挂载出错或验证超时会触发配置回滚。原地址能否重新挂载取决于主备状态和地址占用 |
 | 调整续期 | 有效期为 30–3600 秒，续期间隔为 2–600 秒且不超过有效期的三分之一。续期失败后约按 1、2、4、5 秒间隔重试 |
-| 查看日志 | 安装目录内的 `history.log` 和 `history.log.old` 各限 512 KiB，`status.txt` 覆盖更新 |
+| 查看日志 | 安装目录内的 `history.log` 和 `history.log.old` 各限 512 KiB，代理另有两份同等上限的日志 |
 | 卸载 | 备份日志，点击 **卸载服务**。两台机器分别操作，核对地址和路由已清理 |
 
 **换址边界**。新旧配置都在正式模式、目标 IP 发生变化时，服务会在原地址仍可用时继续维护它。新地址需连续三次就绪并通过复核。备机等到接管时才验证，约 30 秒的验证窗口从本机具备接管条件开始计算。回滚只检查地址层，无法判断网页或业务接口是否健康。配置不会在节点间同步，回滚后请核对两台机器。
@@ -94,8 +119,8 @@ Set-Location VIP-Follower
 .\build.ps1 -Test
 ```
 
-省略 `-Test` 可只编译两个主程序。测试模式还会生成测试程序和窗口截图，执行模拟切换、日志轮换、本机网卡只读检查和 TCP/HTTP 回环测试，不注册服务或写入 IP。需要额外做 120 秒、12 路回环测试时，执行 `.\WebTests.exe 120`。
+省略 `-Test` 可只编译两个主程序。测试模式还会生成测试程序和窗口截图，执行模拟切换、日志轮换、本机网卡只读检查和 TCP/HTTP 回环测试，不注册服务或写入 IP。需要额外做 120 秒、12 路回环测试时，执行 `.\WebTests.exe 120` 或 `.\Tests.exe 120`（出站代理）。
 
-源码入口为 [Service.cs](Service.cs) 和 [Panel.cs](Panel.cs)。地址跟随与网关维护见 [Engine.cs](Engine.cs)、[Gateway.cs](Gateway.cs)。换址事务见 [Switching.cs](Switching.cs)。测试器与报告见 [Monitor.cs](Monitor.cs)、[Stress.cs](Stress.cs)、[Report.cs](Report.cs)。
+源码入口为 [Service.cs](Service.cs) 和 [Panel.cs](Panel.cs)。地址跟随与网关维护见 [Engine.cs](Engine.cs)、[Gateway.cs](Gateway.cs)。换址事务见 [Switching.cs](Switching.cs)。出站代理与健康监测见 [Relay.cs](Relay.cs)、[ProxyService.cs](ProxyService.cs)、[Health.cs](Health.cs)。测试器与报告见 [Monitor.cs](Monitor.cs)、[Stress.cs](Stress.cs)、[Report.cs](Report.cs)。
 
 发布前请在独立环境验证双向切换、断电恢复、网卡断开、冲突地址、卸载和跨机访问。提交问题时请附版本、操作步骤和脱敏后的日志，移除真实 IP、机器名及业务数据。

@@ -15,13 +15,13 @@ using System.Reflection;
 
 [assembly:AssemblyTitle("VIP Follower")]
 [assembly:AssemblyProduct("VIP Follower")]
-[assembly:AssemblyVersion("1.2.1.0")]
+[assembly:AssemblyVersion("1.3.0.0")]
 [assembly:AssemblyDescription("IPv4 虚拟地址跟随服务")]
 namespace Vip {
 static class App {
     public const string Name="VipFollower", Label="VIP Follower";
     static string BaseFolder(){
-        if(!Environment.UserInteractive && Environment.GetCommandLineArgs().Contains("--service"))
+        if(!Environment.UserInteractive && Environment.GetCommandLineArgs().Any(x=>x=="--service"||x=="--proxy"))
             return Directory.GetParent(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)).FullName;
         string d=@"D:\";
         using(var key=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+Name)){
@@ -57,6 +57,10 @@ static class App {
         }catch{}
     }
     [STAThread] static void Main(string[] args){
+        if(args.Length==1 && args[0]=="--proxy"){
+            if(!Environment.UserInteractive)ServiceBase.Run(new ProxyService());
+            return;
+        }
         if(args.Length==1 && args[0]=="--service"){
             if(!Environment.UserInteractive) ServiceBase.Run(new Follower());
             return;
@@ -98,33 +102,49 @@ sealed class Follower:ServiceBase {
     }
     void Publish(string s){
         if(last!=s){App.Record(s);last=s;}
-        else if(File.Exists(App.Status) && (DateTime.UtcNow-File.GetLastWriteTimeUtc(App.Status)).TotalSeconds<6)return;
+        else if(File.Exists(App.Status) && (DateTime.UtcNow-File.GetLastWriteTimeUtc(App.Status)).TotalSeconds<300)return;
         App.Write(App.Status,DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+"  "+s);
     }
     void Loop(){
         Switcher engine=null; Stopwatch watch=Stopwatch.StartNew();
         var host=new WinHost();var routes=new NativeRoutes();
+        var history=new History(App.Config);
+        using(var health=new Health(Channel.Core)){
         try{
             while(!done.WaitOne(0)){
                 try{
                     string warning="";
-                    if(engine==null)engine=new Switcher(Plan.Read(),c=>new Engine(c,host,routes),host.Read,c=>App.Write(App.Config,c.Pack()),App.Record);
+                    if(engine==null){
+                        engine=new Switcher(history.Load(),c=>new Engine(c,host,routes),host.Read,c=>history.Save(new Plan(c)),App.Record);
+                        if(history.Message!="")App.Record(history.Message);
+                    }
                     else if(!engine.Pending){
                         try{engine.Begin(Plan.Read());}
                         catch(Exception ex){warning="配置读取失败，保持当前设置 · "+ex.Message+" · ";}
                     }
                     string state=engine.Tick(watch.ElapsedMilliseconds,()=>done.WaitOne(0));
-                    try{Info((engine.Config.Live?"运行  ":"预览  ")+warning+state);}catch(Exception logError){App.Record("状态输出失败："+logError.Message);}
+                    var active=engine.ActiveEngine;
+                    if(!engine.Pending && (!active.C.Live || active.Ready)){
+                        try{history.Confirm(active.C);}catch(Exception){warning+="备份写入失败 · ";}
+                    }
+                    string display=(engine.Config.Live?"运行  ":"预览  ")+warning+state;
+                    health.Publish(display,"本次地址维护    续期成功 "+active.Renewals+"    维护失败 "+active.FailedRenewals+
+                        "    恢复 "+active.Recovered+"    地址异常丢失 "+active.Losses+"\r\n最近续期    "+
+                        (active.LastRenewal.HasValue?active.LastRenewal.Value.ToString("yyyy-MM-dd HH:mm:ss"):"暂无"),active.Proof);
+                    try{Info(display);}catch(Exception logError){App.Record("状态输出失败："+logError.Message);}
                 }catch(Exception ex){
                     string err=ex.Message;
+                    health.Publish("保护暂停 · "+err,"","");
                     if(engine!=null)try{engine.Release();}catch(Exception re){err+=" / 释放失败："+re.Message;}
                     try{ Info("保护暂停 · "+err); }catch{}
                 }
                 if(done.WaitOne(1000))break;
             }
         }finally{
+            health.Publish("服务已停止","","");
             try{if(engine!=null)engine.Release(); Info("服务已停止");}
             catch(Exception e){App.Record("停止时释放失败，请检查限时地址："+e.Message);}
+        }
         }
     }
     protected override void OnStop(){
@@ -157,7 +177,7 @@ static class Setup {
     internal static string CreateCommand(string exe){
         return "create "+App.Name+" binPath= \"\\\""+exe+"\\\" --service\" start= delayed-auto DisplayName= \"VIP Follower - IPv4\"";
     }
-    static void Sc(string args){
+    internal static void Sc(string args){
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"sc.exe"),args){
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Environment.SystemDirectory
         };
@@ -198,7 +218,8 @@ static class Setup {
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool CreateDirectory(string name,ref Security sa);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool MoveFileEx(string file,string dest,int flags);
     public static void Apply(Settings c){
-        string data=c.Pack();
+        var history=new History(App.Config);
+        var saved=new Plan(c);
         if(Installed()){
             if(FileVersionInfo.GetVersionInfo(App.Exe).FileVersion!=FileVersionInfo.GetVersionInfo(Application.ExecutablePath).FileVersion)
                 throw new Exception("已安装的是其他版本。请记下配置，并在维护时段卸载旧服务后再安装当前版本。");
@@ -207,25 +228,25 @@ static class Setup {
                 throw new Exception("服务正在转换状态，请稍后再保存。");
             bool running=status==ServiceControllerStatus.Running;
             string backup=App.Read(App.Config);
-            var plan=Plan.Parse(backup);
+            var plan=Plan.Read();
             if(plan.Next!=null && c.Live)throw new Exception("上次换址尚未完成。请等待结果，或取消实际挂载并保存预览以终止换址。");
             if(Plan.ChangesAddress(plan.Current,c)){
                 var net=new WinHost();
                 var request=new Plan(plan.Current,c,net.Read(plan.Current).Active || net.Read(c).Active);
-                App.Write(App.Config,request.Pack());
+                history.Save(request);
                 if(!running){
                     try{Start();}
                     catch{
-                        Stop();App.Write(App.Config,backup);throw;
+                        Stop();history.Save(Plan.Parse(backup));throw;
                     }
                 }
                 return;
             }
             Stop();
             backup=App.Read(App.Config);
-            try{App.Write(App.Config,data); Start();}
+            try{history.Save(saved); Start();}
             catch{
-                Stop(); App.Write(App.Config,backup); if(running)Start(); throw;
+                Stop(); history.Save(Plan.Parse(backup)); if(running)Start(); throw;
             }
             return;
         }
@@ -233,14 +254,14 @@ static class Setup {
         Folder(); bool created=false;
         try{
             File.Copy(Application.ExecutablePath,App.Exe,false);
-            App.Write(App.Config,data);
+            history.Save(saved);
             Sc(CreateCommand(App.Exe));
             created=true;
             if(!Installed())throw new Exception("未找到新安装的服务。");
             Sc("failure "+App.Name+" reset= 86400 actions= restart/5000/restart/15000/restart/30000");
             using(var k=Registry.LocalMachine.CreateSubKey(Uninstall)){
                 k.SetValue("DisplayName",App.Label);
-                k.SetValue("DisplayVersion","1.2.1");
+                k.SetValue("DisplayVersion","1.3.0");
                 k.SetValue("InstallLocation",App.Home);
                 k.SetValue("DisplayIcon",App.Exe);
                 k.SetValue("UninstallString","\""+App.Exe+"\" --remove");
@@ -256,6 +277,9 @@ static class Setup {
     static bool Clean(){
         foreach(string path in new[]{App.Config,App.Config+".new",App.Log,App.Log+".old",App.Status,App.Status+".new"})
             File.Delete(path);
+        foreach(string file in History.Files(App.Config).Concat(new[]{ProxySetup.FileName,ProxySetup.Log,ProxySetup.Log+".old"})){
+            File.Delete(file);File.Delete(file+".new");
+        }
         try{File.Delete(App.Exe);}
         catch(Exception ex){
             if(!(ex is IOException || ex is UnauthorizedAccessException))throw;
@@ -268,6 +292,7 @@ static class Setup {
     public static bool ConfirmRemove(){
         if(!Installed())throw new Exception("此服务器尚未安装本服务。");
         if(MessageBox.Show("停止并卸载本机 VIP Follower？\n将释放本服务持有的虚拟 IP，移除配置和日志。使用该 IP 的连接会中断。",App.Label,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
+        ProxySetup.Remove();
         Stop(); Sc("delete "+App.Name);
         Registry.LocalMachine.DeleteSubKey(Uninstall,false);
         bool clean=Clean();

@@ -21,6 +21,8 @@ status.txt*
 *.new
 /test.png
 /web.png
+/proxy.png
+proxy.dat*
 /soak/
 /reports-*/
 VIP-*.html

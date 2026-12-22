@@ -39,6 +39,7 @@ class Tests {
     [DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr p);
     static void Run(){
         SwitchTests.Run(Ok);
+        OutboundTests.Run(Ok,Fail,C());
         string exe=@"C:\Program Files\VipFollower\VipFollower.exe";
         int argc;
         var argv=CommandLineToArgvW("sc.exe "+Setup.CreateCommand(exe),out argc);
@@ -172,6 +173,14 @@ class Tests {
         }
         Console.WriteLine("native rows "+checkedRows+" routes "+checkedRoutes);
         Application.EnableVisualStyles();
+        using(var dialog=new RelayDialog("")){
+            Ok(!dialog.EnabledRule.Checked && !dialog.Editor.Enabled,"dialog default off");
+            dialog.EnabledRule.Checked=true;
+            Ok(dialog.Editor.Enabled,"dialog manual enable");
+            dialog.EnabledRule.Checked=false;
+            dialog.StartPosition=FormStartPosition.Manual;dialog.ShowInTaskbar=false;dialog.Location=new Point(-30000,-30000);dialog.Opacity=0;dialog.Show();Application.DoEvents();
+            using(var b=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(b,new Rectangle(0,0,b.Width,b.Height));b.Save("proxy.png");}
+        }
         using(var form=new PanelForm()){
             form.StartPosition=FormStartPosition.Manual;form.ShowInTaskbar=false;form.Location=new Point(-30000,-30000);form.Opacity=0;form.Show();Application.DoEvents();
             using(var b=new Bitmap(form.Width,form.Height)){
@@ -181,6 +190,6 @@ class Tests {
         }
         Console.WriteLine(passed+" assertions passed");
     }
-    [STAThread] public static int Main(){try{Run();return 0;}catch(Exception e){Console.WriteLine(e.ToString());return 1;}}
+    [STAThread] public static int Main(string[] args){try{if(args.Length==1)OutboundTests.Pressure(int.Parse(args[0]));else Run();return 0;}catch(Exception e){Console.WriteLine(e.ToString());return 1;}}
 }
 }

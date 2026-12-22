@@ -10,7 +10,7 @@ namespace Vip {
 public class PanelForm:Form {
     readonly Color ink=Color.FromArgb(23,43,66), muted=Color.FromArgb(76,97,115), teal=Color.FromArgb(0,110,104);
     ComboBox card; TextBox trigger,target,mask,gw; Label status,summary,badge,notice,where;
-    Button apply,remove,refresh,logs,start,stop,restart;
+    Button apply,remove,refresh,logs,start,stop,restart,proxy,health;
     string loadedTarget;
     bool waiting; CheckBox live;
     NumericUpDown lease,interval;
@@ -71,15 +71,19 @@ public class PanelForm:Form {
         start=Btn(this,"启动服务",22,555,150,39,false,delegate{Manage(ServiceAction.Start);});
         stop=Btn(this,"停止服务",183,555,150,39,false,delegate{Manage(ServiceAction.Stop);});
         restart=Btn(this,"重启服务",344,555,150,39,false,delegate{Manage(ServiceAction.Restart);});
-        TextAt(this,"使用已保存的配置",518,555,192,39,9,muted);
+        health=Btn(this,"运行健康",507,555,207,39,false,delegate{using(var d=new HealthDialog())d.ShowDialog(this);});
         remove=Btn(this,"卸载服务",22,605,125,45,false,Remove);remove.ForeColor=Color.FromArgb(156,59,54);
         logs=Btn(this,"运行日志",159,605,125,45,false,Logs);
+        proxy=Btn(this,"出站代理",296,605,145,45,false,delegate{
+            try{using(var d=new RelayDialog(ProxySetup.Read()))d.ShowDialog(this);UpdateStatus();}catch(Exception ex){Error(ex);}
+        });
         apply=Btn(this,"安装并预览",454,605,260,45,true,Apply);
-        TextAt(this,"1.2.1    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
+        TextAt(this,"1.3.0    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
         FormClosing+=delegate(object sender,FormClosingEventArgs a){if(busy)a.Cancel=true;};
         exists=Setup.Installed();TryLoad(false);Buttons();UpdateStatus();
         clock.Interval=2500; clock.Tick+=delegate{if(!busy)UpdateStatus();};clock.Start();
     }
+    protected override void Dispose(bool disposing){if(disposing)clock.Dispose();base.Dispose(disposing);}
     void Buttons(){
         if(apply==null)return;
         apply.Text=(exists?"保存并":"安装并")+(live.Checked?"启用跟随":"预览");
@@ -87,7 +91,7 @@ public class PanelForm:Form {
         notice.Text=live.Checked?"正式模式会修改所选网卡。主备切换期间，现有连接可能中断。":"当前为模拟模式。服务只检查接管条件，不会添加虚拟 IP 或路由。";
         notice.ForeColor=live.Checked?Color.FromArgb(155,74,23):teal;
         lease.Enabled=interval.Enabled=apply.Enabled=refresh.Enabled=card.Enabled=target.Enabled=trigger.Enabled=gw.Enabled=mask.Enabled=live.Enabled=!busy;
-        remove.Enabled=logs.Enabled=exists&&!busy;
+        remove.Enabled=logs.Enabled=health.Enabled=proxy.Enabled=exists&&!busy;
         ServiceButtons();
     }
     void ServiceButtons(){
@@ -132,6 +136,7 @@ public class PanelForm:Form {
     void UpdateStatus(){
         try{
             if(!exists){badge.Text="未安装";status.Text="选好本机网卡，填写跟随地址和目标地址，即可安装。";summary.Text="首次安装默认使用模拟模式，不改变现有网络。";return;}
+            proxy.Text=ProxySetup.Read().StartsWith("on\n",StringComparison.Ordinal)?"出站代理 · 开":"出站代理 · 关";
             var plan=Plan.Read();Settings c=plan.Display;
             ServiceButtons();
             if(waiting && plan.Next==null && loadedTarget!=c.Target && target.Text.Trim()==loadedTarget)TryLoad(false);
@@ -143,8 +148,8 @@ public class PanelForm:Form {
                 status.Text=st==ServiceControllerStatus.Stopped?"可点击“启动服务”使用已保存的配置。":"请等待服务状态更新。";return;
             }
             badge.Text=c.Live?"正式运行":"模拟运行";
-            if(!File.Exists(App.Status) || (DateTime.UtcNow-File.GetLastWriteTimeUtc(App.Status)).TotalSeconds>16){status.Text="等待服务更新状态，请检查日志。";return;}
-            status.Text=App.Read(App.Status);
+            var now=Channel.Read(Channel.Core);
+            status.Text=now!=null?now[0]:(File.Exists(App.Status)?"历史快照 · "+App.Read(App.Status):"等待服务更新状态，请检查日志。");
         }catch(Exception e){status.Text=e.Message;}
     }
     void Error(Exception e){MessageBox.Show(this,e.GetBaseException().Message,App.Label,MessageBoxButtons.OK,MessageBoxIcon.Warning);}
@@ -176,7 +181,9 @@ public class PanelForm:Form {
         try{
             using(var f=new Form{Text="运行日志   /   每份 512 KiB，保留两份，最新记录在下方",Width=825,Height=480,StartPosition=FormStartPosition.CenterParent}){
                 var box=new TextBox{ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Both,WordWrap=false,Dock=DockStyle.Fill,BackColor=Color.White,Font=Font};
-                box.Text=(File.Exists(App.Log+".old")?App.Read(App.Log+".old"):"")+(File.Exists(App.Log)?App.Read(App.Log):"暂无记录");f.Controls.Add(box);
+                box.Text=(File.Exists(App.Log+".old")?App.Read(App.Log+".old"):"")+(File.Exists(App.Log)?App.Read(App.Log):"暂无记录");
+                if(File.Exists(ProxySetup.Log))box.Text+="\r\n—— 出站代理 ——\r\n"+(File.Exists(ProxySetup.Log+".old")?App.Read(ProxySetup.Log+".old"):"")+App.Read(ProxySetup.Log);
+                f.Controls.Add(box);
                 f.Shown+=delegate{box.SelectionStart=box.TextLength;box.ScrollToCaret();};f.ShowDialog(this);
             }
         }catch(Exception ex){Error(ex);}

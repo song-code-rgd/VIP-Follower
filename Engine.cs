@@ -178,10 +178,13 @@ public class Engine {
     public readonly Settings C;
     long stamp; ulong luid;
     long nextTry;
-    int failures;
+    long failures;
     string lastError="";
-    public int FailedRenewals {get;private set;}
-    public int Recovered {get;private set;}
+    public long Renewals,Losses;
+    public DateTime? LastRenewal;
+    internal string Proof {get{return Owned && C.Live && !Rejected?C.Pack()+";"+stamp+";"+luid:"";}}
+    public long FailedRenewals {get;private set;}
+    public long Recovered {get;private set;}
     bool retryGateway;
     long since=-1, retry, renewed, created;
     public bool Ready {get;private set;}
@@ -229,7 +232,7 @@ public class Engine {
         }
         if(Owned){
             if(!current.HasValue || !Same(current.Value)){
-                route.Drop(); stamp=0; since=-1; retry=now+15000;
+                Losses++;route.Drop(); stamp=0; since=-1; retry=now+15000;
                 return Reject("地址已变化 · 暂停操作，请核对外部变更");
             }
             Row r=current.Value;
@@ -244,7 +247,7 @@ public class Engine {
             try{
                 if(now-renewed>=C.Interval*1000L || r.Valid<=Math.Max(4,C.Interval)){
                     host.Renew(r,(uint)C.Lease);
-                    renewed=now;
+                    renewed=now;Renewals++;LastRenewal=DateTime.Now;
                 }
                 ipStep=false;
                 if(retryGateway && now<nextTry)return lastError;
@@ -253,7 +256,7 @@ public class Engine {
                 // Keep the verified address until Windows expiry. The next tick repeats
                 // ownership, link, DAD and active-node checks before any new write.
                 retryGateway=!ipStep; failures++; FailedRenewals++;
-                int wait=(int)Math.Min(Math.Min(5,1<<Math.Min(3,failures-1)),Math.Max(1,(int)r.Valid/3));
+                int wait=(int)Math.Min(Math.Min(5,1<<(int)Math.Min(3,failures-1)),Math.Max(1,(int)r.Valid/3));
                 nextTry=now+wait*1000L;
                 lastError=(ipStep?"IP 续期":"网关维护")+"失败 "+failures+" 次，"+wait+" 秒后重试 · "+e.Message;
                 return lastError;

@@ -25,7 +25,7 @@ sealed class Plan {
         if(p.Length!=3 || (p[2]!="active" && p[2]!="standby"))throw new Exception("待验证的配置文件不完整。");
         return new Plan(Settings.Parse(p[0]),Settings.Parse(p[1]),p[2]=="active");
     }
-    public static Plan Read(){return Parse(App.Read(App.Config));}
+    public static Plan Read(){return History.Checked(App.Config);}
 }
 sealed class Switcher {
     readonly Func<Settings,Engine> create;
@@ -37,6 +37,7 @@ sealed class Switcher {
     int good;
     bool required;
     string rejecting="",message="";
+    internal Engine ActiveEngine {get{return current;}}
     public Settings Config {get{return current.C;}}
     public bool Pending {get{return trial!=null;}}
     public Switcher(Plan p,Func<Settings,Engine> make,Func<Settings,Snapshot> query,Action<Settings> persist,Action<string> record){
