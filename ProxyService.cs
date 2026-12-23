@@ -3,7 +3,6 @@ using System.IO;
 using System.ServiceProcess;
 using System.Threading;
 using System.Diagnostics;
-using System.Windows.Forms;
 using System.Linq;
 using Microsoft.Win32;
 namespace Vip {
@@ -11,7 +10,7 @@ static class ProxySetup {
     internal const string Name="VipFollowerProxy";
     internal static readonly string FileName=Path.Combine(App.Home,"proxy.dat"), Log=Path.Combine(App.Home,"proxy.log");
     internal static string Read(){return File.Exists(FileName)?App.Read(FileName):"";}
-    static bool Installed(){
+    internal static bool Installed(){
         using(var k=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+Name)){
             if(k==null)return false;
             if(!string.Equals(k.GetValue("ImagePath") as string,"\""+App.Exe+"\" --proxy",StringComparison.OrdinalIgnoreCase))
@@ -32,7 +31,7 @@ static class ProxySetup {
         Disable();Setup.Sc("delete "+Name);
     }
     internal static void Apply(string data){
-        if(!Setup.Installed() || FileVersionInfo.GetVersionInfo(App.Exe).FileVersion!=FileVersionInfo.GetVersionInfo(Application.ExecutablePath).FileVersion)
+        if(!Setup.Installed() || !Setup.CanManage(FileVersionInfo.GetVersionInfo(App.Exe).FileVersion))
             throw new Exception("请先安装相同版本的跟随服务。");
         var rules=Rules.Parse(data);
         if(rules.Length>0){
@@ -54,7 +53,7 @@ static class ProxySetup {
             if(!Installed())throw new Exception("未找到代理服务。");
             Setup.Sc("failure "+Name+" reset= 86400 actions= restart/5000/restart/15000/restart/30000");
             App.Write(FileName,data);
-            Setup.Sc("config "+Name+" start= delayed-auto");
+            Setup.Sc(Setup.AutomaticCommand(Name));
             using(var sc=new ServiceController(Name)){
                 sc.Start();sc.WaitForStatus(ServiceControllerStatus.Running,TimeSpan.FromSeconds(20));
             }

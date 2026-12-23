@@ -15,7 +15,7 @@ using System.Reflection;
 
 [assembly:AssemblyTitle("VIP Follower")]
 [assembly:AssemblyProduct("VIP Follower")]
-[assembly:AssemblyVersion("1.3.0.0")]
+[assembly:AssemblyVersion("1.3.1.0")]
 [assembly:AssemblyDescription("IPv4 虚拟地址跟随服务")]
 namespace Vip {
 static class App {
@@ -73,7 +73,7 @@ static class App {
                 if(!acquired){ MessageBox.Show("管理窗口已在运行，请先关闭它。",Label); return; }
                 try{
                     if(args.Length==1 && args[0]=="--remove")Setup.ConfirmRemove();
-                    else Application.Run(new PanelForm());
+                    else Setup.OpenManager();
                 }finally{gate.ReleaseMutex();}
             }
         }catch(Exception e){MessageBox.Show(e.Message,Label,MessageBoxButtons.OK,MessageBoxIcon.Error);}
@@ -165,6 +165,54 @@ static class Setup {
             return true;
         }
     }
+    internal static bool CanManage(string installedVersion){
+        return installedVersion==typeof(App).Assembly.GetName().Version.ToString();
+    }
+    internal static string AutomaticCommand(string name){return "config "+name+" start= auto";}
+    internal static bool IsDelayed(int start,int delayed){return start==2 && delayed!=0;}
+    static bool Delayed(string name){
+        using(var key=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+name)){
+            return key!=null && IsDelayed((int)key.GetValue("Start",-1),(int)key.GetValue("DelayedAutoStart",0));
+        }
+    }
+    internal static string StartupLabel(){
+        using(var key=Registry.LocalMachine.OpenSubKey(ServiceKey)){
+            if(key==null)return "默认开机自动启动";
+            int start=(int)key.GetValue("Start",-1);
+            if(IsDelayed(start,(int)key.GetValue("DelayedAutoStart",0)))return "自动（延迟启动）";
+            return start==2?"开机自动启动":start==3?"手动启动":start==4?"已禁用":"启动类型未知";
+        }
+    }
+    // Upgrade the SCM setting independently of the on-disk configuration format.
+    // Never start a disabled/manual service or restart a live VIP to apply it.
+    internal static void OpenManager(){
+        bool installed=Installed();
+        if(installed){
+            string version=FileVersionInfo.GetVersionInfo(App.Exe).FileVersion;
+            bool compatible=CanManage(version);
+            var names=new System.Collections.Generic.List<string>();
+            if(Delayed(App.Name))names.Add(App.Name);
+            if(Delayed(ProxySetup.Name) && ProxySetup.Installed() && ProxySetup.Read().StartsWith("on\n",StringComparison.Ordinal))
+                names.Add(ProxySetup.Name);
+            if(names.Count>0){
+                string message="已安装 "+version+"，以下服务设置了延迟启动。\n"+string.Join("、",names)+
+                    "\n\n是否改为开机自动启动？下次开机生效，无需登录。不会重启服务、替换程序或修改 IP 配置。";
+                if(MessageBox.Show(message,App.Label,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes){
+                    foreach(var name in names){
+                        if(!(name==App.Name?Installed():ProxySetup.Installed()) || !Delayed(name))continue;
+                        Sc(AutomaticCommand(name));
+                        if(Delayed(name))throw new Exception("请在 services.msc 核对 "+name+" 的启动类型。");
+                    }
+                }
+            }
+            if(!compatible){
+                MessageBox.Show("当前安装版本 "+version+"  ·  "+StartupLabel()+"\n请从以下路径管理现有配置。\n"+App.Exe+
+                    "\n\n完整升级请先记录配置，在维护时段卸载旧版后安装新版。",App.Label);
+                return;
+            }
+        }
+        Application.Run(new PanelForm(installed));
+    }
     public static ServiceControllerStatus State(){
         using(var sc=new ServiceController(App.Name))return sc.Status;
     }
@@ -175,7 +223,7 @@ static class Setup {
         App.Record("管理操作完成 · "+action);
     }
     internal static string CreateCommand(string exe){
-        return "create "+App.Name+" binPath= \"\\\""+exe+"\\\" --service\" start= delayed-auto DisplayName= \"VIP Follower - IPv4\"";
+        return "create "+App.Name+" binPath= \"\\\""+exe+"\\\" --service\" start= auto DisplayName= \"VIP Follower - IPv4\"";
     }
     internal static void Sc(string args){
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"sc.exe"),args){
@@ -221,7 +269,7 @@ static class Setup {
         var history=new History(App.Config);
         var saved=new Plan(c);
         if(Installed()){
-            if(FileVersionInfo.GetVersionInfo(App.Exe).FileVersion!=FileVersionInfo.GetVersionInfo(Application.ExecutablePath).FileVersion)
+            if(!CanManage(FileVersionInfo.GetVersionInfo(App.Exe).FileVersion))
                 throw new Exception("已安装的是其他版本。请记下配置，并在维护时段卸载旧服务后再安装当前版本。");
             var status=State();
             if(status!=ServiceControllerStatus.Running && status!=ServiceControllerStatus.Stopped)
@@ -261,7 +309,7 @@ static class Setup {
             Sc("failure "+App.Name+" reset= 86400 actions= restart/5000/restart/15000/restart/30000");
             using(var k=Registry.LocalMachine.CreateSubKey(Uninstall)){
                 k.SetValue("DisplayName",App.Label);
-                k.SetValue("DisplayVersion","1.3.0");
+                k.SetValue("DisplayVersion","1.3.1");
                 k.SetValue("InstallLocation",App.Home);
                 k.SetValue("DisplayIcon",App.Exe);
                 k.SetValue("UninstallString","\""+App.Exe+"\" --remove");

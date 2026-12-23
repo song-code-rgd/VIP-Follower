@@ -37,14 +37,43 @@ class Tests {
     static string Tick(Engine engine,long t){return engine.Tick(t,()=>false);}
     [DllImport("shell32.dll", CharSet=CharSet.Unicode)]static extern IntPtr CommandLineToArgvW(string args,out int count);
     [DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr p);
+    static void BootTests(){
+        // A service may start before both NIC initialization and cluster promotion.
+        var c=C();
+        var host=new Fake(c);
+        host.s.Active=false;
+        host.s.Cards[0].Up=false;
+        var service=new Switcher(new Plan(c),x=>new Engine(x,host,host),host.Read,x=>{},x=>{});
+        Action<long> poll=ms=>service.Tick(ms,()=>false);
+        poll(0);poll(12000);
+        Ok(host.writes==0 && host.probes==0,"boot waits for disconnected adapter");
+        host.s.Cards[0].Up=true;
+        poll(16000);poll(180000);
+        Ok(host.writes==0 && host.probes==0,"standby stays passive even after three minutes");
+        host.s.Active=true;poll(181000);poll(185999);
+        Ok(host.adds==0,"late trigger still needs five seconds");
+        poll(186000);poll(187000);
+        Ok(host.adds==1 && service.ActiveEngine.Ready,"late trigger mounts with no interactive client");
+        poll(196000);
+        Ok(host.fresh==1 && host.adds==1,"background renewal after boot");
+        host.s.Active=false;poll(197000);
+        Ok(!service.ActiveEngine.Owned && host.removes==1,"release when trigger disappears after boot");
+    }
     static void Run(){
+        BootTests();
+        Ok(Setup.AutomaticCommand(ProxySetup.Name)=="config VipFollowerProxy start= auto","enabled proxy starts without delay");
+        Ok(Setup.AutomaticCommand(App.Name)=="config VipFollower start= auto","upgrade changes start type only");
+        Ok(Setup.IsDelayed(2,1) && !Setup.IsDelayed(2,0) && !Setup.IsDelayed(3,1) && !Setup.IsDelayed(4,1),
+            "only delayed automatic services qualify for upgrade");
+        Ok(!Setup.CanManage("1.2.1.0") && !Setup.CanManage("1.3.0.0") &&
+            Setup.CanManage(typeof(App).Assembly.GetName().Version.ToString()),"old manager never opens incompatible settings");
         SwitchTests.Run(Ok);
         OutboundTests.Run(Ok,Fail,C());
         string exe=@"C:\Program Files\VipFollower\VipFollower.exe";
         int argc;
         var argv=CommandLineToArgvW("sc.exe "+Setup.CreateCommand(exe),out argc);
         try{ Ok(argc==9 && Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*4))=="\""+exe+"\" --service"
-            && Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*6))=="delayed-auto","service path quoting and start mode");}
+            && Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*6))=="auto","service path quoting and non-delayed automatic startup");}
         finally{LocalFree(argv);}
         var ca=C();var cb=Settings.Parse(ca.Pack());cb.Card=Guid.NewGuid().ToString();cb.Local="10.80.6.24";
         var aHost=new Fake(ca);var bHost=new Fake(cb);
@@ -181,7 +210,7 @@ class Tests {
             dialog.StartPosition=FormStartPosition.Manual;dialog.ShowInTaskbar=false;dialog.Location=new Point(-30000,-30000);dialog.Opacity=0;dialog.Show();Application.DoEvents();
             using(var b=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(b,new Rectangle(0,0,b.Width,b.Height));b.Save("proxy.png");}
         }
-        using(var form=new PanelForm()){
+        using(var form=new PanelForm(false)){
             form.StartPosition=FormStartPosition.Manual;form.ShowInTaskbar=false;form.Location=new Point(-30000,-30000);form.Opacity=0;form.Show();Application.DoEvents();
             using(var b=new Bitmap(form.Width,form.Height)){
                 form.DrawToBitmap(b,new Rectangle(0,0,b.Width,b.Height));b.Save("test.png");

@@ -34,7 +34,7 @@ public class PanelForm:Form {
         TextBox t=new TextBox{Font=new Font("Consolas",13),ForeColor=ink,MaxLength=15};
         t.SetBounds(x,y+32,w,32); c.Controls.Add(t);return t;
     }
-    public PanelForm(){
+    internal PanelForm(bool installed){
         AutoScaleMode=AutoScaleMode.None; ClientSize=new Size(736,704); Text="VIP Follower  ·  虚拟 IP 管理";
         StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         Font=new Font("Microsoft YaHei UI",10);BackColor=Color.FromArgb(240,245,248);
@@ -78,16 +78,16 @@ public class PanelForm:Form {
             try{using(var d=new RelayDialog(ProxySetup.Read()))d.ShowDialog(this);UpdateStatus();}catch(Exception ex){Error(ex);}
         });
         apply=Btn(this,"安装并预览",454,605,260,45,true,Apply);
-        TextAt(this,"1.3.0    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
+        TextAt(this,"1.3.1    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
         FormClosing+=delegate(object sender,FormClosingEventArgs a){if(busy)a.Cancel=true;};
-        exists=Setup.Installed();TryLoad(false);Buttons();UpdateStatus();
+        exists=installed;TryLoad(false);Buttons();UpdateStatus();
         clock.Interval=2500; clock.Tick+=delegate{if(!busy)UpdateStatus();};clock.Start();
     }
     protected override void Dispose(bool disposing){if(disposing)clock.Dispose();base.Dispose(disposing);}
     void Buttons(){
         if(apply==null)return;
         apply.Text=(exists?"保存并":"安装并")+(live.Checked?"启用跟随":"预览");
-        where.Text="自动延迟启动   ·   安装位置  "+App.Home;
+        where.Text=(exists?Setup.StartupLabel():"默认开机自动启动")+"   ·   安装位置  "+App.Home;
         notice.Text=live.Checked?"正式模式会修改所选网卡。主备切换期间，现有连接可能中断。":"当前为模拟模式。服务只检查接管条件，不会添加虚拟 IP 或路由。";
         notice.ForeColor=live.Checked?Color.FromArgb(155,74,23):teal;
         lease.Enabled=interval.Enabled=apply.Enabled=refresh.Enabled=card.Enabled=target.Enabled=trigger.Enabled=gw.Enabled=mask.Enabled=live.Enabled=!busy;

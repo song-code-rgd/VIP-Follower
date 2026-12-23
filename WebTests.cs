@@ -98,6 +98,11 @@ class Test {
         Application.EnableVisualStyles();
         using(var f=new Window()){
             f.StartPosition=FormStartPosition.Manual;f.ShowInTaskbar=false;f.Location=new Point(-30000,-30000);f.Opacity=0;f.Show();Application.DoEvents();
+            // Keep the published screenshot independent of the host's VIPs.
+            var picker=f.Controls.OfType<ComboBox>().Single();
+            picker.SelectedItem=picker.Items.Cast<Watch>().Single(w=>w.IP.Equals(IPAddress.Loopback));
+            Application.DoEvents();
+            Expect(picker.Text.Contains("127.0.0.1"),"documentation screenshot uses loopback");
             using(var b=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(b,new Rectangle(0,0,b.Width,b.Height));b.Save("web.png");}
             Expect(f.Controls.Count>6,"headless form");
         }
