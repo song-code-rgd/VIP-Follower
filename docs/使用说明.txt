@@ -1,6 +1,16 @@
 VIP Follower 1.3.4   |   Windows x64   |   试运行版
 =======================================================
 
+下载与校验
+安装包 https://github.com/song-code-rgd/VIP-Follower/releases/download/v1.3.4/VipFollower-1.3.4-win-x64.zip
+校验值 https://github.com/song-code-rgd/VIP-Follower/releases/download/v1.3.4/SHA256SUMS.txt
+请选上方 Windows x64 安装包。GitHub 自动生成的 Source code 压缩包用于编译。
+在下载目录打开 PowerShell，运行以下命令，确认结果与校验文件第一行一致。
+Get-FileHash .\VipFollower-1.3.4-win-x64.zip -Algorithm SHA256
+
+将 ZIP 完整解压到服务安装目录之外。安装和管理服务只需运行 VipFollower.exe。
+VipWebCheck.exe 为可选的测试工具，可单独运行。已有服务时请先阅读“升级提醒”。
+
 用途
 在两台 Windows 主备服务器上各运行一份服务。已有热备系统在两台机器之间
 移动“跟随的 IP”，本工具检测到该地址在本机可用后，给指定网卡添加第二个

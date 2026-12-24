@@ -4,11 +4,19 @@
 
 *A Windows service that follows an existing floating IPv4 address and manages a second VIP on the active node. Includes an optional source-bound TCP relay, service health monitoring, address-change rollback, TCP and HTTP checks, and a 24-hour local stability report.*
 
-**源码 v1.3.4 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
+**v1.3.4 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
 
-[下载 Windows 版 v1.3.2](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.3.2) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
+[下载 Windows x64 安装包 v1.3.4](https://github.com/song-code-rgd/VIP-Follower/releases/download/v1.3.4/VipFollower-1.3.4-win-x64.zip) · [发布说明](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.3.4) · [SHA-256 校验文件](https://github.com/song-code-rgd/VIP-Follower/releases/download/v1.3.4/SHA256SUMS.txt) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
 
 > **部署前请确认主备互斥。** 原热备系统负责主备选举、隔离旧主机和切换应用。VIP Follower 仅观察本机是否持有指定地址，无法解决双主或网络分区问题。当前版本尚未完成真实双机现场验收。
+
+## 下载安装
+
+请下载 **VipFollower-1.3.4-win-x64.zip**。GitHub 自动生成的 Source code 压缩包用于自行编译。已安装旧版时，请先看下方[升级步骤](#从旧版升级)。
+
+1. 将安装包和 `SHA256SUMS.txt` 下载到同一目录。在该目录打开 PowerShell，执行 `Get-FileHash .\VipFollower-1.3.4-win-x64.zip -Algorithm SHA256`，与校验文件第一行比对。若不一致，请停止安装。
+2. 解压到服务安装目录以外的文件夹。安装或管理服务只需以管理员身份运行 **VipFollower.exe**。**VipWebCheck.exe** 是可选的测试工具，可直接运行。
+3. 首次安装先选择“安装并预览”。确认只有活动节点满足接管条件后，再勾选“启用实际挂载”。关闭管理窗口不会停止服务。
 
 ## 工作原理
 
@@ -31,7 +39,7 @@
 
 ## 从旧版升级
 
-**使用 v1.3.4 时，请先按[从源码构建](#从源码构建)生成新版程序。** 上方 v1.3.2 下载包不包含此次修复。先记录两台节点各自的配置和代理规则，在维护窗口先升级备机。
+**从 1.3.2 或 1.3.3 升级时，请勿先卸载。** 卸载会移除配置和日志。先记录两台节点各自的配置和代理规则，在维护窗口先升级备机。
 
 - **已安装 1.3.2 或 1.3.3**。请保留原服务，关闭管理窗口，从安装目录外以管理员身份运行新版 `VipFollower.exe`，确认保留配置升级。程序校验新文件后更新跟随服务和已注册代理的启动路径。运行中的服务继续工作，下次启动才加载新版。已停止的服务仍需按需启动。
 - **旧服务已卸载，只剩目录**。若旧窗口提示找不到 `settings.dat`，且 `sc.exe query VipFollower` 返回 1060，请关闭旧窗口。卸载记录与代理服务均已移除时，新版安装程序会把残留目录改名备份，再按本次填写的配置安装，无需手动删除目录。
@@ -45,7 +53,7 @@
 
 ### 只想在一台电脑上试用
 
-下载并解压发布页的 `VipFollower-1.3.2-win-x64.zip`，双击 **VipWebCheck.exe**，选择 **127.0.0.1（回环演练）**，点 **开始测试**，再点 **打开测试网页**。无需安装服务、修改网卡或安装 Rose。回环演练只验证本机收发。
+下载并解压发布页的 `VipFollower-1.3.4-win-x64.zip`，双击 **VipWebCheck.exe**，选择 **127.0.0.1（回环演练）**，点 **开始测试**，再点 **打开测试网页**。无需安装服务、修改网卡或安装 Rose。回环演练只验证本机收发。
 
 若要验证实际 VIP，在隔离的单机测试环境用本机另一条已就绪的 IPv4 地址模拟跟随条件，另行预留一个空闲地址作为目标。主程序显示“已挂载”后，在测试器刷新并选中该 VIP。不要将固定触发地址的测试配置用于双机生产环境。
 
