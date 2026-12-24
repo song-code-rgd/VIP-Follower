@@ -4,9 +4,9 @@
 
 *A Windows service that follows an existing floating IPv4 address and manages a second VIP on the active node. Includes an optional source-bound TCP relay, service health monitoring, address-change rollback, TCP and HTTP checks, and a 24-hour local stability report.*
 
-**v1.3.2 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
+**源码 v1.3.4 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
 
-[下载 Windows 版](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.3.2) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
+[下载 Windows 版 v1.3.2](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.3.2) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
 
 > **部署前请确认主备互斥。** 原热备系统负责主备选举、隔离旧主机和切换应用。VIP Follower 仅观察本机是否持有指定地址，无法解决双主或网络分区问题。当前版本尚未完成真实双机现场验收。
 
@@ -29,15 +29,15 @@
 
 ![VIP Follower 配置与服务管理](docs/settings.png)
 
-## 从旧版升级，避免重启后程序丢失
+## 从旧版升级
 
-**升级到 1.3.2 请先备份配置和代理规则，逐台操作。** 旧版卸载器可能把正在使用的主程序路径交给 Windows 在重启时删除。若有人提前移走旧目录并重用原路径，重启时可能删除新程序。可参阅 [Windows 的延迟文件操作说明](https://learn.microsoft.com/zh-cn/windows/win32/api/winbase/nf-winbase-movefileexw)。
+**使用 v1.3.4 时，请先按[从源码构建](#从源码构建)生成新版程序。** 上方 v1.3.2 下载包不包含此次修复。先记录两台节点各自的配置和代理规则，在维护窗口先升级备机。
 
-1. 在维护窗口先升级备机。关闭管理窗口，优先从原安装包解压目录运行与已安装版本相同的 `VipFollower.exe`，点击“卸载服务”。若启用了代理，先恢复 WMS 原接口地址。卸载会中断该节点的 VIP 和代理连接。
-2. 旧版若提示等待重启，或新版提示旧的待处理操作，请先用 Windows 的“重启”完成清理，再安装新版。不要手动移走安装目录、覆盖 EXE 或清空系统待处理记录。
-3. 从新版压缩包运行 `VipFollower.exe` 并恢复配置。先预览，再启用实际挂载。完成主备切换、重启和接口验证后再升级另一台。
+- **已安装 1.3.2 或 1.3.3**。请保留原服务，关闭管理窗口，从安装目录外以管理员身份运行新版 `VipFollower.exe`，确认保留配置升级。程序校验新文件后更新跟随服务和已注册代理的启动路径。运行中的服务继续工作，下次启动才加载新版。已停止的服务仍需按需启动。
+- **旧服务已卸载，只剩目录**。若旧窗口提示找不到 `settings.dat`，且 `sc.exe query VipFollower` 返回 1060，请关闭旧窗口。卸载记录与代理服务均已移除时，新版安装程序会把残留目录改名备份，再按本次填写的配置安装，无需手动删除目录。
+- **1.3.1 及更早版本**。请按[升级与测试](docs/升级与测试.txt)逐台卸载重装。若 Windows 仍有针对安装目录或旧主程序的待重启操作，先重启再安装，保留系统待处理记录。
 
-1.3.2 在创建安装目录前只读检查系统待重启记录。今后卸载时若主程序仍在运行，会先移到同级的独立目录 `VipFollower.removed-<随机编号>`，仅给该目录中的旧文件和该目录安排重启清理。若文件无法移动，程序会报错，保留原文件。
+新版将主程序放在独立的 `app-<编号>` 子目录，避免旧路径的延迟删除操作影响新程序。用 `sc.exe qc VipFollower` 核对启动路径，随后验证重启、切换和业务接口，再升级另一台。
 
 ## 第一次使用
 
@@ -75,7 +75,7 @@ Test-NetConnection 10.30.8.100 -Port 8080
 
 **自动启动与 VIP 就绪有时间差。** 正式模式下，服务会等目标网卡和跟随 IP 就绪。跟随 IP 稳定至少 5 秒后，还要完成 ARP 探测和 Windows 地址冲突检查。备机保持待机，预览模式不会添加地址。开机到可访问的时间还取决于网络、Rose 和业务服务启动情况。
 
-**已安装旧版** 时，运行新版 `VipFollower.exe`，若检测到延迟自动启动，选择“是”即可单独调整启动类型。此操作不停止服务、不改 IP 配置，也不替换已安装的程序。手动或禁用的服务保持原设置。完整升级请在维护时段按[升级与测试](docs/升级与测试.txt)逐台操作。
+**已安装 1.3.1 或更早版本** 时，运行新版 `VipFollower.exe`，若检测到延迟自动启动，选择“是”即可单独调整启动类型。此操作不停止服务、不改 IP 配置，也不替换已安装的程序。手动或禁用的服务保持原设置。完整升级请在维护时段按[升级与测试](docs/升级与测试.txt)逐台操作。
 
 **验收** 时，在维护窗口重启测试节点并停留在 Windows 登录界面，从另一台电脑访问 VIP 的实际业务端口。之后登录核对安装目录下的 `history.log`。执行 `sc.exe qc VipFollower` 应显示 `AUTO_START` 且无 `DELAYED`。只有当前持有跟随 IP 的节点应挂载目标 VIP。
 
@@ -102,7 +102,7 @@ Test-NetConnection 10.30.8.100 -Port 8080
 
 点击 **运行健康** 查看主服务和代理的运行时间、CPU、内存、线程、句柄及维护数据。两个服务各有监测线程，主循环停滞 60 秒时触发进程退出，由 Windows 服务恢复策略尝试重启。状态通过本机共享内存更新，状态变化时或约每 5 分钟覆盖一次磁盘快照。
 
-保存最近 5 份不同的已确认主配置。启动校验失败时，匹配上次保存记录的备份可恢复正式运行，只有其他旧备份时恢复为预览。完整升级旧版本时请先记录配置，按照[升级步骤](docs/升级与测试.txt)在维护时段逐台卸载并重装。
+保存最近 5 份不同的已确认主配置。启动校验失败时，匹配上次保存记录的备份可恢复正式运行，只有其他旧备份时恢复为预览。升级前请先记录配置，按照[升级步骤](docs/升级与测试.txt)选择适用于原版本的操作。
 
 ## 配置和维护
 
@@ -141,6 +141,6 @@ Set-Location VIP-Follower
 
 省略 `-Test` 可只编译两个主程序。测试模式还会生成测试程序和窗口截图，执行卸载重装与模拟重启清理、模拟切换、日志轮换、本机网卡只读检查和 TCP/HTTP 回环测试，不注册服务或写入 IP。需要额外做 120 秒、12 路回环测试时，执行 `.\WebTests.exe 120` 或 `.\Tests.exe 120`（出站代理）。
 
-卸载保护及回归测试见 [InstallFiles.cs](InstallFiles.cs) 和 [InstallTests.cs](InstallTests.cs)。源码入口为 [Service.cs](Service.cs) 和 [Panel.cs](Panel.cs)。地址跟随与网关维护见 [Engine.cs](Engine.cs)、[Gateway.cs](Gateway.cs)。换址事务见 [Switching.cs](Switching.cs)。出站代理与健康监测见 [Relay.cs](Relay.cs)、[ProxyService.cs](ProxyService.cs)、[Health.cs](Health.cs)。测试器与报告见 [Monitor.cs](Monitor.cs)、[Stress.cs](Stress.cs)、[Report.cs](Report.cs)。
+服务路径切换、卸载保护及回归测试见 [ServiceImage.cs](ServiceImage.cs)、[InstallFiles.cs](InstallFiles.cs) 和 [InstallTests.cs](InstallTests.cs)。源码入口为 [Service.cs](Service.cs) 和 [Panel.cs](Panel.cs)。地址跟随与网关维护见 [Engine.cs](Engine.cs)、[Gateway.cs](Gateway.cs)。换址事务见 [Switching.cs](Switching.cs)。出站代理与健康监测见 [Relay.cs](Relay.cs)、[ProxyService.cs](ProxyService.cs)、[Health.cs](Health.cs)。测试器与报告见 [Monitor.cs](Monitor.cs)、[Stress.cs](Stress.cs)、[Report.cs](Report.cs)。
 
 发布前请在独立环境验证双向切换、断电恢复、网卡断开、冲突地址、卸载和跨机访问。提交问题时请附版本、操作步骤和脱敏后的日志，移除真实 IP、机器名及业务数据。

@@ -78,7 +78,7 @@ public class PanelForm:Form {
             try{using(var d=new RelayDialog(ProxySetup.Read()))d.ShowDialog(this);UpdateStatus();}catch(Exception ex){Error(ex);}
         });
         apply=Btn(this,"安装并预览",454,605,260,45,true,Apply);
-        TextAt(this,"1.3.2    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
+        TextAt(this,"1.3.4    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
         FormClosing+=delegate(object sender,FormClosingEventArgs a){if(busy)a.Cancel=true;};
         exists=installed;TryLoad(false);Buttons();UpdateStatus();
         clock.Interval=2500; clock.Tick+=delegate{if(!busy)UpdateStatus();};clock.Start();
@@ -152,7 +152,7 @@ public class PanelForm:Form {
             status.Text=now!=null?now[0]:(File.Exists(App.Status)?"历史快照 · "+App.Read(App.Status):"等待服务更新状态，请检查日志。");
         }catch(Exception e){status.Text=e.Message;}
     }
-    void Error(Exception e){MessageBox.Show(this,e.GetBaseException().Message,App.Label,MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+    void Error(Exception e){MessageBox.Show(this,e.Message,App.Label,MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     async void Apply(object sender,EventArgs args){
         try{
             CardInfo n=card.SelectedItem as CardInfo;
@@ -171,11 +171,16 @@ public class PanelForm:Form {
             }
             busy=true; Buttons();status.Text="正在配置 Windows 服务，请稍候…";
             await Task.Run(()=>Setup.Apply(c));
+            if(Setup.LastBackup!=null)MessageBox.Show(this,"安装完成。原目录已完整备份到\n"+Setup.LastBackup,App.Label);
             exists=true;TryLoad(false);UpdateStatus();
         }catch(Exception e){Error(e);}finally{busy=false;Buttons();}
     }
     void Remove(object sender,EventArgs e){
-        try{if(Setup.ConfirmRemove())Close();}catch(Exception ex){Error(ex);}
+        clock.Stop();
+        bool removed=false;
+        try{removed=Setup.ConfirmRemove();}
+        catch(Exception ex){Error(ex);}
+        finally{if(removed)Close();else clock.Start();}
     }
     void Logs(object sender,EventArgs e){
         try{

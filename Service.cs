@@ -15,26 +15,27 @@ using System.Reflection;
 
 [assembly:AssemblyTitle("VIP Follower")]
 [assembly:AssemblyProduct("VIP Follower")]
-[assembly:AssemblyVersion("1.3.2.0")]
+[assembly:AssemblyVersion("1.3.4.0")]
 [assembly:AssemblyDescription("IPv4 虚拟地址跟随服务")]
 namespace Vip {
 static class App {
     public const string Name="VipFollower", Label="VIP Follower";
-    static string BaseFolder(){
-        if(!Environment.UserInteractive && Environment.GetCommandLineArgs().Any(x=>x=="--service"||x=="--proxy"))
-            return Directory.GetParent(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)).FullName;
+    static string SelectImage(){
         string d=@"D:\";
+        var programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         using(var key=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+Name)){
-            string old=key==null?null:key.GetValue("ImagePath") as string;
-            foreach(string root in new[]{d,Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)}){
-                if(string.Equals(old,"\""+Path.Combine(root,Name,Name+".exe")+"\" --service",StringComparison.OrdinalIgnoreCase))return root;
+            string command=key==null?null:key.GetValue("ImagePath") as string;
+            foreach(string root in new[]{d,programFiles}){
+                var image=ServiceImage.Resolve(Path.Combine(root,Name),command);
+                if(image!=null)return image;
             }
+            if(key!=null)throw new IOException("同名服务位于其他位置，已拒绝操作。");
         }
-        if(Directory.Exists(d) && new DriveInfo(d).DriveType==DriveType.Fixed && new DriveInfo(d).DriveFormat=="NTFS")return d;
-        return Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        bool useD=Directory.Exists(d) && new DriveInfo(d).DriveType==DriveType.Fixed && new DriveInfo(d).DriveFormat=="NTFS";
+        return ServiceImage.NewPath(Path.Combine(useD?d:programFiles,Name));
     }
-    public static readonly string Home=Path.Combine(BaseFolder(),Name);
-    public static readonly string Exe=Path.Combine(Home,Name+".exe"), Config=Path.Combine(Home,"settings.dat"),
+    public static readonly string Exe=SelectImage(),Home=ServiceImage.Root(Exe);
+    public static readonly string Config=Path.Combine(Home,"settings.dat"),
         Status=Path.Combine(Home,"status.txt"), Log=Path.Combine(Home,"history.log");
     public static void Write(string path,string content){
         string tmp=path+".new";
@@ -183,11 +184,53 @@ static class Setup {
             return start==2?"开机自动启动":start==3?"手动启动":start==4?"已禁用":"启动类型未知";
         }
     }
-    // Upgrade the SCM setting independently of the on-disk configuration format.
-    // Never start a disabled/manual service or restart a live VIP to apply it.
+    internal static string ChangeImageCommand(string path,bool proxy){
+        return "config "+(proxy?ProxySetup.Name:App.Name)+" binPath= \"\\\""+path+"\\\" "+(proxy?"--proxy":"--service")+"\"";
+    }
+    static void ChangeImage(string path,bool proxy){
+        Sc(ChangeImageCommand(path,proxy));
+        using(var key=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+(proxy?ProxySetup.Name:App.Name))){
+            if(key==null || !string.Equals(key.GetValue("ImagePath") as string,ServiceImage.Command(path,proxy),StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Windows 服务路径回读不一致。");
+        }
+    }
+    static void PublishImage(RegistryKey key,string path,string version){
+        key.SetValue("DisplayIcon",path);
+        key.SetValue("UninstallString","\""+path+"\" --remove");
+        key.SetValue("DisplayVersion",version);
+    }
+    // v1.3.2 and v1.3.3 use the same settings and proxy format. Only future service
+    // launches change. The running process and its leases are left untouched.
+    static bool OfferUpgrade(){
+        string previous=string.Equals(App.Exe,Path.Combine(App.Home,App.Name+".exe"),StringComparison.OrdinalIgnoreCase)?"1.3.2":"1.3.3";
+        using(var key=Registry.LocalMachine.OpenSubKey(Uninstall,true)){
+            if(key==null || !object.Equals(key.GetValue("DisplayVersion"),previous) ||
+               !string.Equals(key.GetValue("InstallLocation") as string,App.Home,StringComparison.OrdinalIgnoreCase))return false;
+            if(MessageBox.Show("检测到 "+previous+"。是否保留配置并升级到 1.3.4？\n\n将校验新文件并切换服务启动路径。当前服务不会重启，停止的服务不会自动启动。下次启动使用新版。",
+                App.Label,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return true;
+            ServiceImage.RequireProtectedRoot(App.Home);
+            if(!Installed())throw new IOException("服务状态已变化，请重新打开程序。");
+            if(File.Exists(App.Exe) && FileVersionInfo.GetVersionInfo(App.Exe).FileVersion!=previous+".0")
+                throw new IOException("旧程序与安装版本不一致，已取消升级。");
+            if(InstallFiles.Conflicts(App.Home,InstallFiles.Pending()))
+                throw new IOException("仍有待重启文件操作，请先重启后再运行新版升级，无需卸载旧版。");
+            bool proxy=ProxySetup.Installed();
+            History.Checked(App.Config);
+            string next=ServiceImage.NewPath(App.Home);
+            ServiceImage.Stage(File.ReadAllBytes(Application.ExecutablePath),next,Folder);
+            ServiceImage.Switch(App.Exe,next,proxy,ChangeImage,delegate{
+                try{PublishImage(key,next,"1.3.4");}
+                catch{PublishImage(key,App.Exe,previous);throw;}
+            });
+            MessageBox.Show("启动路径已更新。下次启动服务时使用新版。\n请重新打开本安装包中的管理程序，或运行以下文件。\n"+next,App.Label);
+            return true;
+        }
+    }
+    // Never start a disabled/manual service or restart a live VIP to change its startup type.
     internal static void OpenManager(){
         bool installed=Installed();
         if(installed){
+            if(OfferUpgrade())return;
             string version=FileVersionInfo.GetVersionInfo(App.Exe).FileVersion;
             bool compatible=CanManage(version);
             var names=new System.Collections.Generic.List<string>();
@@ -265,7 +308,9 @@ static class Setup {
     [StructLayout(LayoutKind.Sequential)] struct Security {public int Size; public IntPtr Descriptor; public int Inherit;}
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool CreateDirectory(string name,ref Security sa);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool MoveFileEx(string file,string dest,int flags);
+    internal static string LastBackup {get;private set;}
     public static void Apply(Settings c){
+        LastBackup=null;
         var history=new History(App.Config);
         var saved=new Plan(c);
         if(Installed()){
@@ -299,10 +344,12 @@ static class Setup {
             return;
         }
         if(Registry.LocalMachine.OpenSubKey(Uninstall)!=null)throw new Exception("发现同名卸载记录，已取消安装。");
-        InstallFiles.Prepare(App.Home,InstallFiles.Pending(),Folder);
+        if(ProxySetup.Installed())throw new IOException("代理服务仍在使用此目录，已取消安装。");
+        byte[] installer=File.ReadAllBytes(Application.ExecutablePath);
+        string savedFolder=InstallFiles.Prepare(App.Home,InstallFiles.Pending(),Folder);
         bool created=false;
         try{
-            File.Copy(Application.ExecutablePath,App.Exe,false);
+            ServiceImage.Stage(installer,App.Exe,Folder);
             history.Save(saved);
             Sc(CreateCommand(App.Exe));
             created=true;
@@ -310,40 +357,61 @@ static class Setup {
             Sc("failure "+App.Name+" reset= 86400 actions= restart/5000/restart/15000/restart/30000");
             using(var k=Registry.LocalMachine.CreateSubKey(Uninstall)){
                 k.SetValue("DisplayName",App.Label);
-                k.SetValue("DisplayVersion","1.3.2");
+                PublishImage(k,App.Exe,"1.3.4");
                 k.SetValue("InstallLocation",App.Home);
-                k.SetValue("DisplayIcon",App.Exe);
-                k.SetValue("UninstallString","\""+App.Exe+"\" --remove");
                 k.SetValue("NoModify",1); k.SetValue("NoRepair",1);
             }
             Start();
+            LastBackup=savedFolder;
+            if(savedFolder!=null)App.Record("旧目录已备份至 "+savedFolder);
         }catch{
             if(created){Stop(); Sc("delete "+App.Name);}
             Registry.LocalMachine.DeleteSubKey(Uninstall,false);
-            Clean(); throw;
+            Clean();
+            InstallFiles.Restore(App.Home,savedFolder);
+            throw;
         }
     }
     static bool Clean(){
+        InstallFiles.LeaveDirectory(App.Home);
         foreach(string path in new[]{App.Config,App.Config+".new",App.Log,App.Log+".old",App.Status,App.Status+".new"})
             File.Delete(path);
         foreach(string file in History.Files(App.Config).Concat(new[]{ProxySetup.FileName,ProxySetup.Log,ProxySetup.Log+".old"})){
             File.Delete(file);File.Delete(file+".new");
         }
-        return InstallFiles.RemoveExecutable(App.Exe,Folder,DeferRemoval);
+        bool clean=true;
+        if(Directory.Exists(Path.GetDirectoryName(App.Exe)))
+            clean=InstallFiles.RemoveExecutable(App.Exe,Folder,DeferRemoval,App.Home);
+        string legacy=Path.Combine(App.Home,App.Name+".exe");
+        if(File.Exists(legacy) && ServiceImage.IsPreviousRelease(legacy))
+            clean=InstallFiles.RemoveExecutable(legacy,Folder,DeferRemoval)&&clean;
+        if(Directory.Exists(App.Home) && Directory.GetFileSystemEntries(App.Home).Length==0)Directory.Delete(App.Home,false);
+        return clean;
     }
     static void DeferRemoval(string path){
         const int DelayUntilReboot=4;
         if(!MoveFileEx(path,null,DelayUntilReboot))
             throw new Win32Exception(Marshal.GetLastWin32Error(),"旧文件已隔离，无法安排重启清理。请在程序退出后核对 "+path);
     }
+    // Once SCM has accepted deletion, close the manager even if file cleanup fails.
+    internal static string FinishRemoval(Func<bool> cleanup){
+        const string done="服务已卸载。请核对虚拟 IP 已释放。";
+        try{
+            return done+(cleanup()?"":"\n已隔离正在使用的旧程序，重启时仅清理隔离副本。");
+        }catch(Exception ex){
+            return done+"\n部分清理未完成。请关闭占用目录的窗口，从解压目录运行新版，无需手动删除文件夹。\n"+ex.Message;
+        }
+    }
     public static bool ConfirmRemove(){
         if(!Installed())throw new Exception("此服务器尚未安装本服务。");
         if(MessageBox.Show("停止并卸载本机 VIP Follower？\n将释放本服务持有的虚拟 IP，移除配置和日志。使用该 IP 的连接会中断。",App.Label,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
         ProxySetup.Remove();
         Stop(); Sc("delete "+App.Name);
-        Registry.LocalMachine.DeleteSubKey(Uninstall,false);
-        bool clean=Clean();
-        MessageBox.Show("服务已卸载。请核对客户 IP 已释放。"+(clean?"":"\n已隔离正在使用的旧程序，重启时仅清理隔离副本。"),App.Label);
+        string message=FinishRemoval(delegate{
+            Registry.LocalMachine.DeleteSubKey(Uninstall,false);
+            return Clean();
+        });
+        MessageBox.Show(message,App.Label);
         return true;
     }
 }

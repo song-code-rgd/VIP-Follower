@@ -76,6 +76,19 @@ class Tests {
         try{ Ok(argc==9 && Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*4))=="\""+exe+"\" --service"
             && Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*6))=="auto","service path quoting and non-delayed automatic startup");}
         finally{LocalFree(argv);}
+        string home=System.IO.Path.GetDirectoryName(exe);
+        string image=ServiceImage.NewPath(home);
+        Ok(ServiceImage.Root(image)==home && ServiceImage.Root(exe)==home,"shared data directory on clean install and upgrade");
+        foreach(bool proxy in new[]{false,true}){
+            argv=CommandLineToArgvW("sc.exe "+Setup.ChangeImageCommand(image,proxy),out argc);
+            try{
+                Ok(argc==5 && Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size))=="config" &&
+                    Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*2))==(proxy?"VipFollowerProxy":"VipFollower") &&
+                    Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*3))=="binPath=" &&
+                    Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,IntPtr.Size*4))=="\""+image+"\" "+(proxy?"--proxy":"--service"),
+                    "service update preserves quoted Program Files path and mode");
+            }finally{LocalFree(argv);}
+        }
         var ca=C();var cb=Settings.Parse(ca.Pack());cb.Card=Guid.NewGuid().ToString();cb.Local="10.80.6.24";
         var aHost=new Fake(ca);var bHost=new Fake(cb);
         var aEngine=new Engine(ca,aHost,aHost);var bEngine=new Engine(cb,bHost,bHost);

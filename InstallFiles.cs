@@ -25,6 +25,7 @@ static class InstallFiles {
         foreach(string raw in pending){
             if(string.IsNullOrEmpty(raw))continue;
             string path=raw.TrimStart('!').Replace('/','\\').TrimEnd('\\');
+            if(path.StartsWith("*1",StringComparison.Ordinal))path=path.Substring(2).TrimStart('!');
             foreach(string prefix in new[]{@"\??\",@"\\?\",@"\DosDevices\"}){
                 if(path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)){
                     path=path.Substring(prefix.Length);break;
@@ -36,21 +37,46 @@ static class InstallFiles {
         return false;
     }
 
-    internal static void Prepare(string home,IEnumerable<string> pending,Action<string> createPrivate){
+    internal static string Prepare(string home,IEnumerable<string> pending,Action<string> createPrivate){
         if(Conflicts(home,pending))
             throw new IOException("Windows 仍有针对安装目录或主程序的重启操作。请先重启电脑，再运行安装程序。请勿手动清空安装目录或修改系统待处理记录。");
-        createPrivate(home);
+        string saved=null;
+        if(Directory.Exists(home)){
+            if((File.GetAttributes(home)&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("安装目录是链接，已保留原目录并取消安装。");
+            saved=home+".backup-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N");
+            LeaveDirectory(home);
+            try{Directory.Move(home,saved);}
+            catch(IOException ex){throw new IOException("原目录仍被占用，已保留。请关闭占用程序并从解压目录重试，无需删除旧文件。"+ex.Message);}
+        }
+        try{createPrivate(home);}
+        catch{Restore(home,saved);throw;}
+        return saved;
+    }
+
+    internal static void Restore(string home,string saved){
+        if(saved==null)return;
+        if(Directory.Exists(home) || File.Exists(home))
+            throw new IOException("安装未完成。目标路径仍被占用，已保留原目录备份。\n"+saved);
+        Directory.Move(saved,home);
+    }
+
+    internal static void LeaveDirectory(string home){
+        string current=Environment.CurrentDirectory.TrimEnd('\\')+"\\";
+        if(current.StartsWith(home.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))
+            Environment.CurrentDirectory=Environment.SystemDirectory;
     }
 
     // A delayed delete is tied to a path. Never give Windows a path that
     // a subsequent installation might reuse, even during install rollback.
-    internal static bool RemoveExecutable(string exe,Action<string> createPrivate,Action<string> defer){
+    internal static bool RemoveExecutable(string exe,Action<string> createPrivate,Action<string> defer,string installRoot=null){
         string home=Path.GetDirectoryName(exe);
+        LeaveDirectory(installRoot??home);
         bool immediate=true;
         try{File.Delete(exe);}
         catch(Exception e){
             if(!(e is IOException || e is UnauthorizedAccessException))throw;
-            string retired=home+".removed-"+Guid.NewGuid().ToString("N");
+            string retired=(installRoot??home)+".removed-"+Guid.NewGuid().ToString("N");
             string old=Path.Combine(retired,"old.bin");
             createPrivate(retired);
             try{File.Move(exe,old);}
