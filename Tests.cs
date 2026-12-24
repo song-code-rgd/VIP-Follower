@@ -60,6 +60,7 @@ class Tests {
         Ok(!service.ActiveEngine.Owned && host.removes==1,"release when trigger disappears after boot");
     }
     static void Run(){
+        InstallTests.Run(Ok,Fail);
         BootTests();
         Ok(Setup.AutomaticCommand(ProxySetup.Name)=="config VipFollowerProxy start= auto","enabled proxy starts without delay");
         Ok(Setup.AutomaticCommand(App.Name)=="config VipFollower start= auto","upgrade changes start type only");
@@ -219,6 +220,6 @@ class Tests {
         }
         Console.WriteLine(passed+" assertions passed");
     }
-    [STAThread] public static int Main(string[] args){try{if(args.Length==1)OutboundTests.Pressure(int.Parse(args[0]));else Run();return 0;}catch(Exception e){Console.WriteLine(e.ToString());return 1;}}
+    [STAThread] public static int Main(string[] args){try{if(args.Length==1 && args[0]=="--hold-image")return InstallTests.HoldImage();if(args.Length==1)OutboundTests.Pressure(int.Parse(args[0]));else Run();return 0;}catch(Exception e){Console.WriteLine(e.ToString());return 1;}}
 }
 }

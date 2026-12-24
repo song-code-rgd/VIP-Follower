@@ -4,9 +4,9 @@
 
 *A Windows service that follows an existing floating IPv4 address and manages a second VIP on the active node. Includes an optional source-bound TCP relay, service health monitoring, address-change rollback, TCP and HTTP checks, and a 24-hour local stability report.*
 
-**v1.3.1 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
+**v1.3.2 试运行版** · Windows x64 · C# / .NET Framework · 中文图形界面
 
-[下载 Windows 版](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.3.1) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
+[下载 Windows 版](https://github.com/song-code-rgd/VIP-Follower/releases/tag/v1.3.2) · [更新记录](CHANGELOG.md) · [安装说明](docs/使用说明.txt) · [服务控制与回滚](docs/服务控制与回滚.txt) · [升级与测试](docs/升级与测试.txt)
 
 > **部署前请确认主备互斥。** 原热备系统负责主备选举、隔离旧主机和切换应用。VIP Follower 仅观察本机是否持有指定地址，无法解决双主或网络分区问题。当前版本尚未完成真实双机现场验收。
 
@@ -29,13 +29,23 @@
 
 ![VIP Follower 配置与服务管理](docs/settings.png)
 
+## 从旧版升级，避免重启后程序丢失
+
+**升级到 1.3.2 请先备份配置和代理规则，逐台操作。** 旧版卸载器可能把正在使用的主程序路径交给 Windows 在重启时删除。若有人提前移走旧目录并重用原路径，重启时可能删除新程序。可参阅 [Windows 的延迟文件操作说明](https://learn.microsoft.com/zh-cn/windows/win32/api/winbase/nf-winbase-movefileexw)。
+
+1. 在维护窗口先升级备机。关闭管理窗口，优先从原安装包解压目录运行与已安装版本相同的 `VipFollower.exe`，点击“卸载服务”。若启用了代理，先恢复 WMS 原接口地址。卸载会中断该节点的 VIP 和代理连接。
+2. 旧版若提示等待重启，或新版提示旧的待处理操作，请先用 Windows 的“重启”完成清理，再安装新版。不要手动移走安装目录、覆盖 EXE 或清空系统待处理记录。
+3. 从新版压缩包运行 `VipFollower.exe` 并恢复配置。先预览，再启用实际挂载。完成主备切换、重启和接口验证后再升级另一台。
+
+1.3.2 在创建安装目录前只读检查系统待重启记录。今后卸载时若主程序仍在运行，会先移到同级的独立目录 `VipFollower.removed-<随机编号>`，仅给该目录中的旧文件和该目录安排重启清理。若文件无法移动，程序会报错，保留原文件。
+
 ## 第一次使用
 
 需要带桌面环境的 64 位 Windows，建议 Windows Server 2016 或更新版本，安装 .NET Framework 4.6.2 或更高版本，推荐 4.8。管理服务需要本地管理员权限。发布程序未签名，下载后请核对 [SHA-256](SHA256SUMS.txt)。
 
 ### 只想在一台电脑上试用
 
-下载并解压发布页的 `VipFollower-1.3.1-win-x64.zip`，双击 **VipWebCheck.exe**，选择 **127.0.0.1（回环演练）**，点 **开始测试**，再点 **打开测试网页**。无需安装服务、修改网卡或安装 Rose。回环演练只验证本机收发。
+下载并解压发布页的 `VipFollower-1.3.2-win-x64.zip`，双击 **VipWebCheck.exe**，选择 **127.0.0.1（回环演练）**，点 **开始测试**，再点 **打开测试网页**。无需安装服务、修改网卡或安装 Rose。回环演练只验证本机收发。
 
 若要验证实际 VIP，在隔离的单机测试环境用本机另一条已就绪的 IPv4 地址模拟跟随条件，另行预留一个空闲地址作为目标。主程序显示“已挂载”后，在测试器刷新并选中该 VIP。不要将固定触发地址的测试配置用于双机生产环境。
 
@@ -129,8 +139,8 @@ Set-Location VIP-Follower
 .\build.ps1 -Test
 ```
 
-省略 `-Test` 可只编译两个主程序。测试模式还会生成测试程序和窗口截图，执行模拟切换、日志轮换、本机网卡只读检查和 TCP/HTTP 回环测试，不注册服务或写入 IP。需要额外做 120 秒、12 路回环测试时，执行 `.\WebTests.exe 120` 或 `.\Tests.exe 120`（出站代理）。
+省略 `-Test` 可只编译两个主程序。测试模式还会生成测试程序和窗口截图，执行卸载重装与模拟重启清理、模拟切换、日志轮换、本机网卡只读检查和 TCP/HTTP 回环测试，不注册服务或写入 IP。需要额外做 120 秒、12 路回环测试时，执行 `.\WebTests.exe 120` 或 `.\Tests.exe 120`（出站代理）。
 
-源码入口为 [Service.cs](Service.cs) 和 [Panel.cs](Panel.cs)。地址跟随与网关维护见 [Engine.cs](Engine.cs)、[Gateway.cs](Gateway.cs)。换址事务见 [Switching.cs](Switching.cs)。出站代理与健康监测见 [Relay.cs](Relay.cs)、[ProxyService.cs](ProxyService.cs)、[Health.cs](Health.cs)。测试器与报告见 [Monitor.cs](Monitor.cs)、[Stress.cs](Stress.cs)、[Report.cs](Report.cs)。
+卸载保护及回归测试见 [InstallFiles.cs](InstallFiles.cs) 和 [InstallTests.cs](InstallTests.cs)。源码入口为 [Service.cs](Service.cs) 和 [Panel.cs](Panel.cs)。地址跟随与网关维护见 [Engine.cs](Engine.cs)、[Gateway.cs](Gateway.cs)。换址事务见 [Switching.cs](Switching.cs)。出站代理与健康监测见 [Relay.cs](Relay.cs)、[ProxyService.cs](ProxyService.cs)、[Health.cs](Health.cs)。测试器与报告见 [Monitor.cs](Monitor.cs)、[Stress.cs](Stress.cs)、[Report.cs](Report.cs)。
 
 发布前请在独立环境验证双向切换、断电恢复、网卡断开、冲突地址、卸载和跨机访问。提交问题时请附版本、操作步骤和脱敏后的日志，移除真实 IP、机器名及业务数据。

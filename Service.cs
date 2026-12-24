@@ -15,7 +15,7 @@ using System.Reflection;
 
 [assembly:AssemblyTitle("VIP Follower")]
 [assembly:AssemblyProduct("VIP Follower")]
-[assembly:AssemblyVersion("1.3.1.0")]
+[assembly:AssemblyVersion("1.3.2.0")]
 [assembly:AssemblyDescription("IPv4 虚拟地址跟随服务")]
 namespace Vip {
 static class App {
@@ -247,8 +247,8 @@ static class Setup {
             sc.Start();sc.WaitForStatus(ServiceControllerStatus.Running,TimeSpan.FromSeconds(20));
         }
     }
-    static void Folder(){
-        if(Directory.Exists(App.Home)||File.Exists(App.Home))throw new Exception("安装目录已存在，未覆盖任何文件。请确认是否有旧安装残留或待重启清理。");
+    static void Folder(string path){
+        if(Directory.Exists(path)||File.Exists(path))throw new Exception("安装目录已存在，未覆盖任何文件。请确认是否有旧安装残留或待重启清理。");
         var acl=new DirectorySecurity();
         acl.SetAccessRuleProtection(true,false);
         var admins=new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null);
@@ -259,7 +259,7 @@ static class Setup {
         GCHandle h=GCHandle.Alloc(raw,GCHandleType.Pinned);
         try{
             var sa=new Security {Size=Marshal.SizeOf(typeof(Security)),Descriptor=h.AddrOfPinnedObject()};
-            if(!CreateDirectory(App.Home,ref sa))throw new Win32Exception(Marshal.GetLastWin32Error());
+            if(!CreateDirectory(path,ref sa))throw new Win32Exception(Marshal.GetLastWin32Error());
         }finally{h.Free();}
     }
     [StructLayout(LayoutKind.Sequential)] struct Security {public int Size; public IntPtr Descriptor; public int Inherit;}
@@ -299,7 +299,8 @@ static class Setup {
             return;
         }
         if(Registry.LocalMachine.OpenSubKey(Uninstall)!=null)throw new Exception("发现同名卸载记录，已取消安装。");
-        Folder(); bool created=false;
+        InstallFiles.Prepare(App.Home,InstallFiles.Pending(),Folder);
+        bool created=false;
         try{
             File.Copy(Application.ExecutablePath,App.Exe,false);
             history.Save(saved);
@@ -309,7 +310,7 @@ static class Setup {
             Sc("failure "+App.Name+" reset= 86400 actions= restart/5000/restart/15000/restart/30000");
             using(var k=Registry.LocalMachine.CreateSubKey(Uninstall)){
                 k.SetValue("DisplayName",App.Label);
-                k.SetValue("DisplayVersion","1.3.1");
+                k.SetValue("DisplayVersion","1.3.2");
                 k.SetValue("InstallLocation",App.Home);
                 k.SetValue("DisplayIcon",App.Exe);
                 k.SetValue("UninstallString","\""+App.Exe+"\" --remove");
@@ -328,14 +329,12 @@ static class Setup {
         foreach(string file in History.Files(App.Config).Concat(new[]{ProxySetup.FileName,ProxySetup.Log,ProxySetup.Log+".old"})){
             File.Delete(file);File.Delete(file+".new");
         }
-        try{File.Delete(App.Exe);}
-        catch(Exception ex){
-            if(!(ex is IOException || ex is UnauthorizedAccessException))throw;
-            if(!MoveFileEx(App.Exe,null,4) || !MoveFileEx(App.Home,null,4))throw new Win32Exception(Marshal.GetLastWin32Error());
-            return false;
-        }
-        if(Directory.GetFileSystemEntries(App.Home).Length==0)Directory.Delete(App.Home);
-        return true;
+        return InstallFiles.RemoveExecutable(App.Exe,Folder,DeferRemoval);
+    }
+    static void DeferRemoval(string path){
+        const int DelayUntilReboot=4;
+        if(!MoveFileEx(path,null,DelayUntilReboot))
+            throw new Win32Exception(Marshal.GetLastWin32Error(),"旧文件已隔离，无法安排重启清理。请在程序退出后核对 "+path);
     }
     public static bool ConfirmRemove(){
         if(!Installed())throw new Exception("此服务器尚未安装本服务。");
@@ -344,7 +343,7 @@ static class Setup {
         Stop(); Sc("delete "+App.Name);
         Registry.LocalMachine.DeleteSubKey(Uninstall,false);
         bool clean=Clean();
-        MessageBox.Show("服务已卸载。请核对客户 IP 已释放。"+(clean?"":"\n正在使用的程序文件将在下次重启后清理。"),App.Label);
+        MessageBox.Show("服务已卸载。请核对客户 IP 已释放。"+(clean?"":"\n已隔离正在使用的旧程序，重启时仅清理隔离副本。"),App.Label);
         return true;
     }
 }

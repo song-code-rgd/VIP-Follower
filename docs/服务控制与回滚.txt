@@ -1,4 +1,4 @@
-VIP Follower 1.3.1    Windows x64    服务控制与自动回滚
+VIP Follower 1.3.2    Windows x64    服务控制与自动回滚
 
 先读
 如使用出站代理，换址会改变代理源地址，现有连接可能中断。停止主服务会阻止转发。

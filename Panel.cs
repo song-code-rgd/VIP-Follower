@@ -78,7 +78,7 @@ public class PanelForm:Form {
             try{using(var d=new RelayDialog(ProxySetup.Read()))d.ShowDialog(this);UpdateStatus();}catch(Exception ex){Error(ex);}
         });
         apply=Btn(this,"安装并预览",454,605,260,45,true,Apply);
-        TextAt(this,"1.3.1    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
+        TextAt(this,"1.3.2    /    两台节点分别安装 · 主备仲裁由原热备系统负责",23,659,685,26,9,muted);
         FormClosing+=delegate(object sender,FormClosingEventArgs a){if(busy)a.Cancel=true;};
         exists=installed;TryLoad(false);Buttons();UpdateStatus();
         clock.Interval=2500; clock.Tick+=delegate{if(!busy)UpdateStatus();};clock.Start();
